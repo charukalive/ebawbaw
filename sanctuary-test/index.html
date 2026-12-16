@@ -99,7 +99,7 @@
     </style>
 </head>
 <body class="bg-gray-100">
-<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 1.</div>
+<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 2.</div>
 
 
     <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 no-print">
@@ -283,6 +283,12 @@
                 link.style.display = visible[link.dataset.roleTab] ? '' : 'none';
             });
         }
+        function canReadModule(moduleId) {
+            if (isLegacyMode()) return true;
+            if (moduleId === 'donations' || moduleId === 'costs') return hasRole(['Owner','Admin','Finance']);
+            if (moduleId === 'hr') return hasRole(['Owner','Admin']);
+            return true;
+        }
         function showAccessPending(user, reason) {
             dashboardContainer.classList.add('hidden');
             authContainer.classList.remove('hidden');
@@ -372,44 +378,14 @@
         }
 
         function showPermissionErrorModal() {
-             if (permissionErrorShown) return; // Prevent multiple modals
+             if (permissionErrorShown) return;
             permissionErrorShown = true;
-            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Configuration Required: Permission Denied</h2>`;
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Access Restricted</h2>`;
             modalBody.innerHTML = `
-                <p>The application could not access your data. This is a required one-time setup step for a new Firebase project to grant access to the database and file storage.</p>
-                
-                <p class="mt-4 font-semibold">Step 1: Fix Firestore (Database) Rules</p>
-                <ol class="list-decimal list-inside text-left mt-2 bg-gray-100 p-4 rounded">
-                    <li>Go to your <a href="https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/rules" target="_blank" class="text-blue-500 underline">Firebase Console Firestore Rules</a>.</li>
-                    <li>Replace all the text in the editor with the rules below.</li>
-                    <li>Click <strong>Publish</strong>.</li>
-                </ol>
-                <pre class="bg-gray-800 text-white p-2 rounded mt-2 text-xs"><code>rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-  }
-}</code></pre>
-
-                <p class="mt-4 font-semibold">Step 2: Fix Storage (File Upload) Rules</p>
-                 <ol class="list-decimal list-inside text-left mt-2 bg-gray-100 p-4 rounded">
-                    <li>Go to your <a href="https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage/rules" target="_blank" class="text-blue-500 underline">Firebase Console Storage Rules</a>.</li>
-                    <li>Replace all the text in the editor with the rules below.</li>
-                    <li>Click <strong>Publish</strong>.</li>
-                </ol>
-                 <pre class="bg-gray-800 text-white p-2 rounded mt-2 text-xs"><code>rules_version = '2';
-service firebase.storage {
-  match /b/{bucket}/o {
-    match /users/{userId}/{allPaths=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
-    }
-  }
-}</code></pre>
-
+                <p>Your sanctuary role does not allow this data or action, or your membership is not active yet.</p>
+                <p class="mt-4">Ask the sanctuary Owner or Admin to check your invite, role and active status. Do not change Firebase rules to fix this message.</p>
                 <div class="flex justify-end mt-4">
-                     <button onclick="window.location.reload()" class="bg-blue-500 text-white px-4 py-2 rounded">I've Published Both Sets of Rules, Reload App</button>
+                     <button onclick="window.closeAppModal()" class="bg-blue-500 text-white px-4 py-2 rounded">OK</button>
                 </div>
             `;
             modal.classList.add('show');
@@ -4112,6 +4088,11 @@ service firebase.storage {
                 `;
             };
 
+            if (!canReadModule(config.id)) {
+                config.data = [];
+                config.display = () => { if (container) container.innerHTML = '<p class="text-gray-600">This section is not available for your role.</p>'; };
+                return;
+            }
             const unsubscribe = onSnapshot(collection(db, collectionPath), (snapshot) => {
                 const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 
