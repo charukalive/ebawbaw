@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baw Baw Animal Welfare - Dashboard Hub</title>
+    
+    <!-- Primary Meta Tags -->
+    <meta name="title" content="Baw Baw Animal Welfare - Dashboard Hub">
+    <meta name="description" content="Central Operations Dashboard Hub for Baw Baw Animal Welfare divisions including Rescue, Cow, Sanctuary, and Hakmana.">
+
+    <!-- Open Graph / Facebook / WhatsApp -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://ebawbaw.lk/">
+    <meta property="og:title" content="Baw Baw Animal Welfare - Dashboard Hub">
+    <meta property="og:description" content="Central Operations Dashboard Hub for Baw Baw Animal Welfare divisions.">
+    <meta property="og:image" content="https://scontent.fcmb1-2.fna.fbcdn.net/v/t39.30808-6/347813657_207571722090157_8873874108520692095_n.jpg?stp=dst-jpg_tt6&cstp=mx1440x1434&ctp=s1440x1434&_nc_cat=104&ccb=1-7&_nc_sid=6ee11a&_nc_eui2=AeEVZaGrI8eEI1I-DwLClzcx6GoBgNsIbxboagGA2whvFlCWodhU6sWA74No5Rht48A&_nc_ohc=u2rdQo-FVD0Q7kNvwGoMQku&_nc_oc=AdotaguYgCTG8UDASgGho5HPRmLUMstx3m_mI-PYab_yHwdmNuRtZXZG9pM53RXutDg7k4YYiFPTjCc68yLW6oQK&_nc_zt=23&_nc_ht=scontent.fcmb1-2.fna&_nc_gid=Bra7SYE7qOEF9F5igJx6OQ&_nc_ss=7b2a8&oh=00_Af-j4a-jB0too3f9PU1HyqUlup16x9ORe9oWXaRnO8-NQA&oe=6A32A531">
+
+    <!-- Twitter -->
+    <meta property="twitter:card" content="summary_large_image">
+    <meta property="twitter:url" content="https://ebawbaw.lk/">
+    <meta property="twitter:title" content="Baw Baw Animal Welfare - Dashboard Hub">
+    <meta property="twitter:description" content="Central Operations Dashboard Hub for Baw Baw Animal Welfare divisions.">
+    <meta property="twitter:image" content="https://scontent.fcmb1-2.fna.fbcdn.net/v/t39.30808-6/347813657_207571722090157_8873874108520692095_n.jpg?stp=dst-jpg_tt6&cstp=mx1440x1434&ctp=s1440x1434&_nc_cat=104&ccb=1-7&_nc_sid=6ee11a&_nc_eui2=AeEVZaGrI8eEI1I-DwLClzcx6GoBgNsIbxboagGA2whvFlCWodhU6sWA74No5Rht48A&_nc_ohc=u2rdQo-FVD0Q7kNvwGoMQku&_nc_oc=AdotaguYgCTG8UDASgGho5HPRmLUMstx3m_mI-PYab_yHwdmNuRtZXZG9pM53RXutDg7k4YYiFPTjCc68yLW6oQK&_nc_zt=23&_nc_ht=scontent.fcmb1-2.fna&_nc_gid=Bra7SYE7qOEF9F5igJx6OQ&_nc_ss=7b2a8&oh=00_Af-j4a-jB0too3f9PU1HyqUlup16x9ORe9oWXaRnO8-NQA&oe=6A32A531">
+
+    <!-- Favicon & App Icons -->
+    <link rel="icon" type="image/jpeg" href="https://scontent.fcmb1-2.fna.fbcdn.net/v/t39.30808-6/347813657_207571722090157_8873874108520692095_n.jpg?stp=dst-jpg_tt6&cstp=mx1440x1434&ctp=s1440x1434&_nc_cat=104&ccb=1-7&_nc_sid=6ee11a&_nc_eui2=AeEVZaGrI8eEI1I-DwLClzcx6GoBgNsIbxboagGA2whvFlCWodhU6sWA74No5Rht48A&_nc_ohc=u2rdQo-FVD0Q7kNvwGoMQku&_nc_oc=AdotaguYgCTG8UDASgGho5HPRmLUMstx3m_mI-PYab_yHwdmNuRtZXZG9pM53RXutDg7k4YYiFPTjCc68yLW6oQK&_nc_zt=23&_nc_ht=scontent.fcmb1-2.fna&_nc_gid=Bra7SYE7qOEF9F5igJx6OQ&_nc_ss=7b2a8&oh=00_Af-j4a-jB0too3f9PU1HyqUlup16x9ORe9oWXaRnO8-NQA&oe=6A32A531">
+    <link rel="apple-touch-icon" href="https://scontent.fcmb1-2.fna.fbcdn.net/v/t39.30808-6/347813657_207571722090157_8873874108520692095_n.jpg?stp=dst-jpg_tt6&cstp=mx1440x1434&ctp=s1440x1434&_nc_cat=104&ccb=1-7&_nc_sid=6ee11a&_nc_eui2=AeEVZaGrI8eEI1I-DwLClzcx6GoBgNsIbxboagGA2whvFlCWodhU6sWA74No5Rht48A&_nc_ohc=u2rdQo-FVD0Q7kNvwGoMQku&_nc_oc=AdotaguYgCTG8UDASgGho5HPRmLUMstx3m_mI-PYab_yHwdmNuRtZXZG9pM53RXutDg7k4YYiFPTjCc68yLW6oQK&_nc_zt=23&_nc_ht=scontent.fcmb1-2.fna&_nc_gid=Bra7SYE7qOEF9F5igJx6OQ&_nc_ss=7b2a8&oh=00_Af-j4a-jB0too3f9PU1HyqUlup16x9ORe9oWXaRnO8-NQA&oe=6A32A531">
+
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Load Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Custom Animations -->
+    <style>
+        @keyframes blob {
+            0% { transform: translate(0px, 0px) scale(1); }
+            33% { transform: translate(30px, -50px) scale(1.1); }
+            66% { transform: translate(-20px, 20px) scale(0.9); }
+            100% { transform: translate(0px, 0px) scale(1); }
+        }
+        .animate-blob {
+            animation: blob 7s infinite;
+        }
+        .animation-delay-2000 {
+            animation-delay: 2s;
+        }
+        .animation-delay-4000 {
+            animation-delay: 4s;
+        }
+
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            opacity: 0;
+            animation: fadeInUp 0.6s ease-out forwards;
+        }
+        .delay-100 { animation-delay: 100ms; }
+        .delay-200 { animation-delay: 200ms; }
+        .delay-300 { animation-delay: 300ms; }
+        .delay-400 { animation-delay: 400ms; }
+    </style>
+</head>
+<body class="min-h-screen bg-slate-50 font-sans text-slate-800 flex flex-col">
+
+    <!-- Navigation Bar -->
+    <nav class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-20">
+                <div class="flex items-center">
+                    <!-- Logo Area -->
+                    <div class="flex-shrink-0 flex items-center">
+                        <!-- Image with fallback to Paw Print if URL expires -->
+<img 
+                                class="h-12 w-12 rounded-full object-cover border-2 border-emerald-100" 
+                                src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg"
+                                alt="Baw Baw Logo"
+                                referrerpolicy="no-referrer"
+                                onerror="this.onerror=null; this.outerHTML='<div class=\'h-12 w-12 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-600 border-2 border-emerald-200\'><i data-lucide=\'paw-print\'></i></div>'; lucide.createIcons();"
+                            >
+                        <div class="ml-4 flex flex-col">
+                            <span class="font-bold text-xl leading-tight text-slate-900 tracking-tight">Baw Baw</span>
+                            <span class="text-xs font-semibold text-emerald-600 uppercase tracking-wider">Animal Welfare</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content Area -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 md:py-12 flex-grow w-full">
+        
+        <!-- Hero Section -->
+        <div class="mb-12 text-center md:text-left md:flex md:items-center md:justify-between animate-fade-in">
+            <div class="max-w-2xl">
+                <h1 class="text-4xl tracking-tight font-extrabold text-slate-900 sm:text-5xl md:text-6xl">
+                    <span class="block mb-2">Central Operations</span>
+                    <span class="block text-emerald-600">Dashboard Hub</span>
+                </h1>
+                <p class="mt-4 text-base text-slate-600 sm:text-lg md:text-xl">
+                    Select a module below to view real-time metrics, manage ongoing rescue missions, and coordinate care across all Baw Baw welfare divisions.
+                </p>
+            </div>
+            
+            <div class="hidden md:block">
+                <!-- Decorative animated element -->
+                <div class="relative w-64 h-64">
+                    <div class="absolute inset-0 bg-emerald-100 rounded-full mix-blend-multiply filter blur-xl opacity-70 animate-blob"></div>
+                    <div class="absolute top-0 -right-4 w-48 h-48 bg-amber-100 rounded-full mix-blend-multiply filter blur-xl opacity-70 animate-blob animation-delay-2000"></div>
+                    <div class="absolute -bottom-8 left-10 w-56 h-56 bg-rose-100 rounded-full mix-blend-multiply filter blur-xl opacity-70 animate-blob animation-delay-4000"></div>
+                    <div class="relative h-full flex items-center justify-center">
+                        <i data-lucide="paw-print" class="w-24 h-24 text-emerald-600 opacity-20"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Dashboard Cards Grid -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 lg:gap-6">
+            
+            <!-- Rescue Dashboard -->
+            <a href="/rescue/" class="group relative bg-white rounded-2xl p-6 border-2 border-rose-100 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-rose-300 hover:shadow-rose-100 flex flex-col items-center justify-center text-center animate-fade-in delay-100" style="text-decoration: none;">
+                <div class="p-5 rounded-2xl bg-rose-100 text-rose-600 mb-4 transition-transform duration-300 group-hover:scale-110">
+                    <i data-lucide="heart-pulse" class="w-10 h-10 stroke-[1.5]"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
+                    Rescue Dashboard
+                </h3>
+            </a>
+
+            <!-- Cow Rescue -->
+            <a href="/cow/" class="group relative bg-white rounded-2xl p-6 border-2 border-emerald-100 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-emerald-300 hover:shadow-emerald-100 flex flex-col items-center justify-center text-center animate-fade-in delay-200" style="text-decoration: none;">
+                <div class="p-5 rounded-2xl bg-emerald-100 text-emerald-600 mb-4 transition-transform duration-300 group-hover:scale-110">
+                    <i data-lucide="shield-plus" class="w-10 h-10 stroke-[1.5]"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
+                    Cow Rescue
+                </h3>
+            </a>
+
+            <!-- Sanctuary Dashboard -->
+            <a href="/sanctuary/" class="group relative bg-white rounded-2xl p-6 border-2 border-amber-100 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-amber-300 hover:shadow-amber-100 flex flex-col items-center justify-center text-center animate-fade-in delay-300" style="text-decoration: none;">
+                <div class="p-5 rounded-2xl bg-amber-100 text-amber-600 mb-4 transition-transform duration-300 group-hover:scale-110">
+                    <i data-lucide="home" class="w-10 h-10 stroke-[1.5]"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
+                    Sanctuary Dashboard
+                </h3>
+            </a>
+
+            <!-- Hakmana Dashboard -->
+            <a href="/hakmana/" class="group relative bg-white rounded-2xl p-6 border-2 border-indigo-100 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-indigo-300 hover:shadow-indigo-100 flex flex-col items-center justify-center text-center animate-fade-in delay-400" style="text-decoration: none;">
+                <div class="p-5 rounded-2xl bg-indigo-100 text-indigo-600 mb-4 transition-transform duration-300 group-hover:scale-110">
+                    <i data-lucide="map-pin" class="w-10 h-10 stroke-[1.5]"></i>
+                </div>
+                <h3 class="text-lg font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
+                    Hakmana Dashboard
+                </h3>
+            </a>
+
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 mt-auto">
+        <div class="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row justify-between items-center">
+            <div class="flex items-center space-x-3 mb-4 md:mb-0">
+                <img 
+                    class="h-8 w-8 rounded-full object-cover grayscale opacity-60" 
+                    src="https://scontent.fcmb1-2.fna.fbcdn.net/v/t39.30808-6/347813657_207571722090157_8873874108520692095_n.jpg?stp=dst-jpg_tt6&cstp=mx1440x1434&ctp=s1440x1434&_nc_cat=104&ccb=1-7&_nc_sid=6ee11a&_nc_eui2=AeEVZaGrI8eEI1I-DwLClzcx6GoBgNsIbxboagGA2whvFlCWodhU6sWA74No5Rht48A&_nc_ohc=u2rdQo-FVD0Q7kNvwGoMQku&_nc_oc=AdotaguYgCTG8UDASgGho5HPRmLUMstx3m_mI-PYab_yHwdmNuRtZXZG9pM53RXutDg7k4YYiFPTjCc68yLW6oQK&_nc_zt=23&_nc_ht=scontent.fcmb1-2.fna&_nc_gid=Bra7SYE7qOEF9F5igJx6OQ&_nc_ss=7b2a8&oh=00_Af-j4a-jB0too3f9PU1HyqUlup16x9ORe9oWXaRnO8-NQA&oe=6A32A531" 
+                    alt="Baw Baw Logo"
+                    referrerpolicy="no-referrer"
+                    onerror="this.style.display='none'"
+                >
+                <p class="text-slate-500 text-sm">
+                    &copy; <span id="year"></span> Baw Baw Animal Welfare. All rights reserved.
+                </p>
+            </div>
+            <div class="flex space-x-6">
+                <a href="#" class="text-slate-400 hover:text-emerald-600 text-sm font-medium transition-colors">Help & Support</a>
+                <a href="#" class="text-slate-400 hover:text-emerald-600 text-sm font-medium transition-colors">Privacy Policy</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- Initialize Scripts -->
+    <script>
+        // Set the current year in the footer
+        document.getElementById('year').textContent = new Date().getFullYear();
+        
+        // Initialize the icons
+        lucide.createIcons();
+    </script>
+</body>
+</html>
