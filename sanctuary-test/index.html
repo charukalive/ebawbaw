@@ -99,8 +99,7 @@
     </style>
 </head>
 <body class="bg-gray-100">
-
-<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 3.</div>
+<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 4.</div>
 
     <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 no-print">
         <div id="loader"></div>
@@ -194,7 +193,7 @@
     <script type="module">
         // Import Firebase functions
         import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
-        import { getFirestore, collection, onSnapshot, addDoc, doc, updateDoc, writeBatch, deleteDoc, getDoc, getDocs, runTransaction, serverTimestamp, enableIndexedDbPersistence, setDoc } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
+        import { getFirestore, collection, onSnapshot, addDoc, doc, updateDoc, writeBatch, deleteDoc, getDoc, getDocs, runTransaction, serverTimestamp, enableIndexedDbPersistence, setDoc, query, where, orderBy, limit } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
         import { getStorage, ref, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-storage.js";
         import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
         const { utils, writeFileXLSX, read } = XLSX;
@@ -265,6 +264,159 @@
             showAppAlert('Access Restricted', `Your role (${currentRole || 'none'}) cannot ${action}.`);
             return false;
         }
+
+        // GAPFIX_LOGIC_START
+        const GapFixLogic = (() => {
+            const MODULE_ROLES = {
+                donations: ['Owner','Admin','Finance'], costs: ['Owner','Admin','Finance'],
+                hr: ['Owner','Admin'], stock: ['Owner','Admin'],
+                programs: ['Owner','Admin','Vet'], vehicles: ['Owner','Admin'],
+                outbreaks: ['Owner','Admin','Vet'],
+            };
+            const canEditModule = (role, moduleId) => (MODULE_ROLES[moduleId] || ['Owner','Admin']).includes(role);
+            const canDeleteModule = (role) => ['Owner','Admin'].includes(role);
+            const canViewFinance = (role) => ['Owner','Admin','Finance'].includes(role);
+            const financeReportTypes = ['Donations','Costs'];
+            const reportTypesForRole = (role) => {
+                const all = ['Animal Master List','Rehomed Animals','Donations','Costs','Stock Consumed','Stock Disposed','Vehicle Fuel & Mileage','Performance Summary'];
+                return canViewFinance(role) ? all : all.filter(t => !financeReportTypes.includes(t));
+            };
+            // Storage rules allow image/*, application/pdf, text/plain, under 10 MB.
+            // App limit is stricter, 4 MB, logo 2 MB.
+            const UPLOAD_ACCEPT = 'image/*,application/pdf,text/plain,.pdf,.txt';
+            const IMAGE_ACCEPT = 'image/*';
+            const validateUpload = (file, kind = 'record') => {
+                if (!file) return { ok: false, reason: 'No file selected.' };
+                const maxMB = kind === 'logo' ? 2 : 4;
+                if (file.size > maxMB * 1024 * 1024) return { ok: false, reason: `File is larger than ${maxMB} MB.` };
+                const type = String(file.type || '').toLowerCase();
+                const ext = String(file.name || '').split('.').pop().toLowerCase();
+                const imageExt = ['jpg','jpeg','png','gif','webp','bmp','svg'].includes(ext);
+                if (kind === 'image' || kind === 'logo') {
+                    if (type.startsWith('image/') || (!type && imageExt)) return { ok: true };
+                    return { ok: false, reason: 'Please choose an image file.' };
+                }
+                if (type.startsWith('image/') || type === 'application/pdf' || type === 'text/plain'
+                    || (!type && (imageExt || ext === 'pdf' || ext === 'txt'))) return { ok: true };
+                return { ok: false, reason: 'Only image, PDF or plain text files are allowed. Word and Excel files cannot be uploaded here.' };
+            };
+            const EXPORT_SHEETS = ['animals','carePlanItems','careEvents','records','stock','stockHistory','donations','costs','programs','vehicles','outbreaks','hr','careTemplates','handoverNotes','stockAdjustments','settings','members','invites','README'];
+            const IMPORT_SHEETS = ['animals','carePlanItems','careEvents','records','stock','stockHistory','donations','costs','programs','vehicles','outbreaks','hr','careTemplates','handoverNotes','stockAdjustments','settings'];
+            const flattenRow = (row) => {
+                const out = {};
+                Object.keys(row || {}).forEach(k => {
+                    const v = row[k];
+                    if (v && typeof v.toDate === 'function') out[k] = v.toDate().toISOString();
+                    else if (typeof v === 'object' && v !== null) out[k] = JSON.stringify(v);
+                    else out[k] = v;
+                });
+                return out;
+            };
+            const parseCell = (value) => {
+                if (typeof value !== 'string') return value;
+                const t = value.trim();
+                if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
+                    try { return JSON.parse(t); } catch { return value; }
+                }
+                return value;
+            };
+            const REQUIRED = {
+                animals: ['name'], stock: ['name'], donations: ['date'], costs: ['date'],
+                programs: [], vehicles: ['name'], outbreaks: ['disease'], hr: ['name'],
+                carePlanItems: ['animalId','type','name','status'], careEvents: ['animalId','status','activityDate','title'],
+                records: ['animalId'], careTemplates: ['name'], handoverNotes: ['text'], stockAdjustments: ['stockId','quantity','status'], settings: [],
+                stockHistory: ['stockId'],
+            };
+            const NUMERIC = ['quantity','cost','amount','mileage','totalFuelCost','leaveDays','yearOfManufacture','quantityPerDose','stockQuantity','durationMinutes'];
+            // Build a validated import plan. Pure function, no writes.
+            const importPlan = (sheets, existingIds = {}) => {
+                const operations = [], errors = [], skipped = [];
+                const seen = new Set();
+                for (const [sheet, rows] of Object.entries(sheets || {})) {
+                    if (sheet === 'README') { skipped.push({ sheet, reason: 'README sheet is information only' }); continue; }
+                    if (['members','invites'].includes(sheet)) { skipped.push({ sheet, reason: 'Members and invites are export only, use Team and Invites' }); continue; }
+                    if (!IMPORT_SHEETS.includes(sheet)) { skipped.push({ sheet, reason: 'Unknown sheet, not imported' }); continue; }
+                    (rows || []).forEach((raw, index) => {
+                        const rowNo = index + 2;
+                        const data = {};
+                        Object.keys(raw || {}).forEach(k => { data[k] = parseCell(raw[k]); });
+                        const id = data.id ? String(data.id) : '';
+                        if (id && (id.includes('/') || id.length > 200)) { errors.push({ sheet, row: rowNo, reason: 'Invalid document id' }); return; }
+                        if (id && seen.has(`${sheet}/${id}`)) { errors.push({ sheet, row: rowNo, reason: `Duplicate id ${id} in file` }); return; }
+                        if (id) seen.add(`${sheet}/${id}`);
+                        const missing = (REQUIRED[sheet] || []).filter(f => data[f] === undefined || data[f] === '');
+                        if (missing.length) { errors.push({ sheet, row: rowNo, reason: `Missing required field: ${missing.join(', ')}` }); return; }
+                        let bad = '';
+                        NUMERIC.forEach(f => {
+                            if (data[f] !== undefined && data[f] !== '' && !Number.isFinite(Number(data[f]))) bad = `${f} is not a number`;
+                            else if (data[f] !== undefined && data[f] !== '') data[f] = Number(data[f]);
+                        });
+                        if (bad) { errors.push({ sheet, row: rowNo, reason: bad }); return; }
+                        const exists = id && (existingIds[sheet] || []).includes(id);
+                        operations.push({ sheet, id, data, action: exists ? 'update' : 'create' });
+                    });
+                }
+                const summary = {};
+                operations.forEach(op => {
+                    summary[op.sheet] = summary[op.sheet] || { create: 0, update: 0 };
+                    summary[op.sheet][op.action] += 1;
+                });
+                return { operations, errors, skipped, summary,
+                    totalCreate: operations.filter(o => o.action === 'create').length,
+                    totalUpdate: operations.filter(o => o.action === 'update').length };
+            };
+            const activePlanLinks = (plans, stockId) => (plans || []).filter(plan => plan.stockItemId === stockId && plan.status === 'Active');
+            const stockArchiveDecision = (plans, stockId) => {
+                const links = activePlanLinks(plans, stockId);
+                return { allowed: links.length === 0, activeLinks: links.length };
+            };
+            const shouldRestoreStock = (original, correctionExists) => Boolean(
+                original && original.stockItemId && Number(original.stockQuantity) > 0
+                && original.status === 'Done' && !correctionExists && !original.stockRestored);
+            const moduleSearchMatch = (item, term, fields) => {
+                const t = String(term || '').trim().toLowerCase();
+                if (!t) return true;
+                const hay = fields ? fields.map(f => item?.[f]).join(' ') : Object.values(item || {}).join(' ');
+                return String(hay).toLowerCase().includes(t);
+            };
+            const auditEntry = ({ action, targetType, targetId, summary, actorId, actorName, actorRole }) => ({
+                action: String(action || ''), targetType: String(targetType || ''),
+                targetId: String(targetId || ''), summary: String(summary || '').slice(0, 300),
+                createdBy: actorId, createdByName: actorName || '', actorRole: actorRole || '',
+            });
+            return { MODULE_ROLES, canEditModule, canDeleteModule, canViewFinance, reportTypesForRole,
+                UPLOAD_ACCEPT, IMAGE_ACCEPT, validateUpload, EXPORT_SHEETS, IMPORT_SHEETS,
+                flattenRow, importPlan, activePlanLinks, stockArchiveDecision, shouldRestoreStock,
+                moduleSearchMatch, auditEntry };
+        })();
+        // GAPFIX_LOGIC_END
+
+        function canEditModule(moduleId) { return isLegacyMode() || GapFixLogic.canEditModule(currentRole, moduleId); }
+        function canViewFinance() { return isLegacyMode() || GapFixLogic.canViewFinance(currentRole); }
+        function roleNote(text) { return `<p class="text-xs text-gray-500 mt-1">${esc(text)}</p>`; }
+        // Audit log, append only. Never include sensitive values in summary.
+        async function writeAudit(action, targetType, targetId, summary) {
+            if (isLegacyMode() || !userId) return;
+            try {
+                await addDoc(dataCollection('auditLog'), {
+                    ...GapFixLogic.auditEntry({ action, targetType, targetId, summary, actorId: userId, actorName: currentMember?.name || '', actorRole: currentRole || '' }),
+                    createdAt: serverTimestamp(),
+                });
+            } catch (error) { console.warn('Audit log write skipped:', error); }
+        }
+        function auditInTransaction(transaction, action, targetType, targetId, summary) {
+            if (isLegacyMode() || !userId) return;
+            transaction.set(doc(dataCollection('auditLog')), {
+                ...GapFixLogic.auditEntry({ action, targetType, targetId, summary, actorId: userId, actorName: currentMember?.name || '', actorRole: currentRole || '' }),
+                createdAt: serverTimestamp(),
+            });
+        }
+        function validateUploadFile(file, kind = 'record') {
+            const result = GapFixLogic.validateUpload(file, kind);
+            if (!result.ok) showAppAlert('File Not Allowed', result.reason);
+            return result.ok;
+        }
+
         function applyRoleVisibility() {
             const roleEl = document.getElementById('member-role');
             if (roleEl) {
@@ -440,22 +592,36 @@
         }
         
         function validateFileSize(file, maxMB = MAX_FILE_SIZE_MB) {
-            const ok = file && file.size <= maxMB*1024*1024;
-            if (!ok) showAppAlert('File Too Large', `Please select a file ≤ ${maxMB} MB.`);
-            return ok;
+            const kind = maxMB <= 2 ? 'logo' : 'record';
+            const result = GapFixLogic.validateUpload(file, kind);
+            if (!result.ok) showAppAlert('File Not Allowed', result.reason);
+            return result.ok;
         }
 
+        // Transactional append, concurrent staff edits cannot overwrite
+        // each other. Throws on failure so callers do not show false success.
         async function addActivityLog(animalId, type, details, attachment = null) {
-            try {
-                const animalRef = dataDoc("animals", animalId);
-                const animalDoc = await getDoc(animalRef);
-                const animal = animalDoc.data();
-                const newLog = { date: today(), type, details, attachment };
-                const updatedLog = [newLog, ...(animal.activityLog || [])];
-                await updateDoc(animalRef, { activityLog: updatedLog });
-            } catch (error) {
-                handleFirestoreError(error, "adding activity log");
-            }
+            const animalRef = dataDoc("animals", animalId);
+            await runTransaction(db, async (transaction) => {
+                const snap = await transaction.get(animalRef);
+                if (!snap.exists()) throw new Error('Animal not found.');
+                const animal = snap.data();
+                const newLog = { id: `log_${Date.now()}_${Math.random().toString(36).slice(2,8)}`, date: today(), type, details, attachment, by: userId, byName: currentMember?.name || '' };
+                transaction.update(animalRef, { activityLog: [newLog, ...(animal.activityLog || [])] });
+            });
+        }
+        // Animal status change plus activity log plus audit, one transaction.
+        async function updateAnimalWithLog(animalId, fields, logType, logDetails) {
+            const animalRef = dataDoc("animals", animalId);
+            await runTransaction(db, async (transaction) => {
+                const snap = await transaction.get(animalRef);
+                if (!snap.exists()) throw new Error('Animal not found.');
+                const animal = snap.data();
+                const merged = typeof fields === 'function' ? fields(animal) : fields;
+                const newLog = { id: `log_${Date.now()}_${Math.random().toString(36).slice(2,8)}`, date: today(), type: logType, details: logDetails, attachment: null, by: userId, byName: currentMember?.name || '' };
+                transaction.update(animalRef, { ...merged, activityLog: [newLog, ...(animal.activityLog || [])] });
+                auditInTransaction(transaction, 'animal.status', 'animals', animalId, `${logType}: ${animal.name || animalId}`);
+            });
         }
         
         async function addStockHistory(stockId, type, quantity, reason = '') {
@@ -473,7 +639,8 @@
                     createdAt: serverTimestamp()
                 });
             } catch (error) {
-                handleFirestoreError(error, "adding stock history");
+                console.error('Stock history failed:', error);
+                throw error;
             }
         }
 
@@ -545,43 +712,39 @@
         window.handleStockActionFromEdit = async (stockId) => {
             try {
                 if (!userId) return showAppAlert('Error', 'You must be logged in to perform actions.');
-                const item = (stock || []).find(s => s.id === stockId);
-                if (!item) return showAppAlert('Not Found', 'Could not find this stock item.');
-
+                if (!requireRole(['Owner','Admin','Vet','Carer'], 'change stock quantity')) return;
                 const typeEl = document.getElementById('stockActionType');
                 const qtyEl  = document.getElementById('stockActionQuantity');
                 const noteEl = document.getElementById('stockActionReason');
-
                 if (!typeEl || !qtyEl) return showAppAlert('Error', 'Action controls were not found in the form.');
-
-                const actionType = String(typeEl.value || '').trim();         // 'consume' | 'dispose' | 'donate'
+                const actionType = String(typeEl.value || '').trim();
                 const actionQty  = Number(qtyEl.value || 0);
                 const reason     = String(noteEl?.value || '').trim();
-
-                if (!['consume','dispose','donate'].includes(actionType)) {
-                  return showAppAlert('Invalid Action', 'Please choose a valid action type.');
-                }
-                if (!Number.isFinite(actionQty) || actionQty <= 0) {
-                  return showAppAlert('Invalid Quantity', 'Quantity must be a positive number.');
-                }
-                const currentQty = Number(item.quantity || 0);
-                if (actionQty > currentQty) {
-                  return showAppAlert('Insufficient Stock', `Only ${currentQty} ${item.unit || ''} available.`);
-                }
-
-                const newQty = Math.max(0, currentQty - actionQty);
-
-                await updateDoc(dataDoc("stock", stockId), { quantity: newQty });
-
-                const historyType = actionType === 'consume' ? 'Consumed'
-                                      : actionType === 'dispose' ? 'Disposed'
-                                      : 'Donated';
-                await addStockHistory(stockId, historyType, actionQty, reason);
-
-                showAppAlert('Success', `${historyType} ${actionQty} ${item.unit || ''} of "${item.name}". Remaining: ${newQty}.`);
+                if (!['consume','dispose','donate'].includes(actionType)) return showAppAlert('Invalid Action', 'Please choose a valid action type.');
+                if (!Number.isFinite(actionQty) || actionQty <= 0) return showAppAlert('Invalid Quantity', 'Quantity must be a positive number.');
+                const historyType = actionType === 'consume' ? 'Consumed' : actionType === 'dispose' ? 'Disposed' : 'Donated';
+                let remaining = 0, itemName = '', unit = '';
+                await runTransaction(db, async (transaction) => {
+                    const stockRef = dataDoc('stock', stockId);
+                    const snap = await transaction.get(stockRef);
+                    if (!snap.exists()) throw new Error('Stock item not found.');
+                    const item = snap.data();
+                    if (item.archived) throw new Error('This stock item is archived. Restore it before using it.');
+                    const currentQty = Number(item.quantity || 0);
+                    if (actionQty > currentQty) throw new Error(`Insufficient stock. Only ${currentQty} ${item.unit || ''} available.`);
+                    remaining = currentQty - actionQty; itemName = item.name || ''; unit = item.unit || '';
+                    transaction.update(stockRef, { quantity: remaining });
+                    transaction.set(doc(dataCollection('stockHistory')), {
+                        stockId, name: itemName, date: today(), type: historyType,
+                        quantity: actionQty, reason, createdBy: userId, createdAt: serverTimestamp(),
+                    });
+                    auditInTransaction(transaction, 'stock.action', 'stock', stockId, `${historyType} ${actionQty} ${unit} of ${itemName}`);
+                });
+                showAppAlert('Success', `${historyType} ${actionQty} ${unit} of "${itemName}". Remaining: ${remaining}.`);
             } catch (error) {
                 console.error('Stock action error:', error);
-                handleFirestoreError(error, 'performing stock action');
+                if (String(error.message || '').includes('Insufficient') || String(error.message || '').includes('archived')) showAppAlert('Stock Not Changed', error.message);
+                else handleFirestoreError(error, 'performing stock action');
             }
         };
 
@@ -883,6 +1046,7 @@
         };
 
         window.performHospitalization = async (animalId) => {
+            if (!requireRole(['Owner','Admin','Vet'], 'hospitalize animals')) return;
             try {
                 const animal = animals.find(a => a.id === animalId);
                 if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
@@ -907,20 +1071,12 @@
                     hospitalizationData.followUpDate = followUpDate;
                 }
 
-                // Prepend new admission to history
-                const currentHistory = animal.hospitalizationHistory || [];
-                const updatedHistory = [hospitalizationData, ...currentHistory];
-
-                // Update animal's main location to reflect the hospital visit status
-                await updateDoc(dataDoc("animals", animalId), {
-                    location: type, // sets status to 'OPD' or 'Hospitalized'
-                    hospitalization: hospitalizationData,
-                    hospitalizationHistory: updatedHistory
-                });
-
-                // Add to activity log
                 const logDetails = `Admitted to ${hospName} for ${type}. ${notes ? 'Notes: ' + notes : ''} ${type === 'Hospitalized' ? '(Follow-up: ' + followUpDate + ')' : ''}`;
-                await addActivityLog(animalId, 'Hospital Admission', logDetails);
+                await updateAnimalWithLog(animalId, (fresh) => ({
+                    location: type,
+                    hospitalization: hospitalizationData,
+                    hospitalizationHistory: [hospitalizationData, ...(fresh.hospitalizationHistory || [])],
+                }), 'Hospital Admission', logDetails);
 
                 showAppAlert('Success', `Animal successfully admitted to ${hospName} as ${type}.`);
             } catch (e) {
@@ -981,6 +1137,7 @@
         };
 
         window.saveEditHospitalization = async (animalId) => {
+            if (!requireRole(['Owner','Admin','Vet'], 'edit hospitalization')) return;
             try {
                 const animal = animals.find(a => a.id === animalId);
                 if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
@@ -1004,20 +1161,11 @@
                     hospitalizationData.followUpDate = followUpDate;
                 }
 
-                let updatedHistory = [...(animal.hospitalizationHistory || [])];
-                if (updatedHistory.length > 0) {
-                    updatedHistory[0] = hospitalizationData;
-                } else {
-                    updatedHistory = [hospitalizationData];
-                }
-
-                await updateDoc(dataDoc("animals", animalId), {
-                    location: type, // Ensure main location matches type
-                    hospitalization: hospitalizationData,
-                    hospitalizationHistory: updatedHistory
-                });
-
-                await addActivityLog(animalId, 'Hospitalization Updated', `Updated record: ${hospName}, ${type}${type === 'Hospitalized' ? ' (Follow-up: ' + followUpDate + ')' : ''}`);
+                await updateAnimalWithLog(animalId, (fresh) => {
+                    const hist = [...(fresh.hospitalizationHistory || [])];
+                    if (hist.length) hist[0] = hospitalizationData; else hist.push(hospitalizationData);
+                    return { location: type, hospitalization: hospitalizationData, hospitalizationHistory: hist };
+                }, 'Hospitalization Updated', `Updated record: ${hospName}, ${type}${type === 'Hospitalized' ? ' (Follow-up: ' + followUpDate + ')' : ''}`);
 
                 window.openAnimalModal(animalId); // re-render the modal 
             } catch (e) {
@@ -1031,7 +1179,7 @@
             const animal = animals.find(a => a.id === animalId);
             if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
 
-            const selectable = (stock || []).filter(s => (Number(s.quantity) || 0) > 0);
+            const selectable = (stock || []).filter(s => !s.archived && (Number(s.quantity) || 0) > 0);
             const options = selectable.map(s => `<option value="${s.id}" data-unit="${esc(s.unit)}" data-max="${esc(s.quantity)}">${esc(s.name)} (Available: ${esc(s.quantity)} ${esc(s.unit)})</option>`).join('');
 
             modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Treat: ${esc(animal.name)} <span class="text-gray-500 font-mono">${esc(animal.code)}</span></h2>`;
@@ -1083,21 +1231,46 @@
                 const note    = String(document.getElementById('treatNote')?.value || '').trim();
                 if (!stockId) return showAppAlert('Invalid', 'Please select a stock item.');
                 if (!Number.isFinite(qty) || qty <= 0) return showAppAlert('Invalid', 'Please enter a valid quantity.');
-
-                const item = (stock || []).find(s => s.id === stockId);
-                if (!item) return showAppAlert('Not Found', 'Selected stock item not found.');
-                const currentQty = Number(item.quantity || 0);
-                if (qty > currentQty) return showAppAlert('Insufficient Stock', `Only ${currentQty} ${item.unit || ''} available.`);
-
-                const newQty = Math.max(0, currentQty - qty);
-                await updateDoc(dataDoc("stock", stockId), { quantity: newQty });
-                await addStockHistory(stockId, 'Consumed', qty, `Treatment for ${animal.name} (${animal.code || ''})` + (note ? ` - ${note}` : ''));
-                await addActivityLog(animalId, 'Treatment', `Given ${qty} ${item.unit || ''} of ${item.name}` + (note ? ` - ${note}` : ''));
-
-                showAppAlert('Success', `Treatment recorded. ${item.name}: ${qty} ${item.unit || ''} used. Remaining ${newQty}.`);
+                let remaining = 0, itemName = '', unit = '';
+                const now = new Date();
+                const activityDate = now.toISOString().slice(0,10);
+                const activityTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+                await runTransaction(db, async (transaction) => {
+                    const stockRef = dataDoc('stock', stockId);
+                    const animalRef = dataDoc('animals', animalId);
+                    const [stockSnap, animalSnap] = await Promise.all([transaction.get(stockRef), transaction.get(animalRef)]);
+                    if (!stockSnap.exists()) throw new Error('Selected stock item not found.');
+                    if (!animalSnap.exists()) throw new Error('Animal not found.');
+                    const item = stockSnap.data(); const freshAnimal = animalSnap.data();
+                    if (item.archived) throw new Error('This stock item is archived.');
+                    const currentQty = Number(item.quantity || 0);
+                    if (qty > currentQty) throw new Error(`Insufficient stock. Only ${currentQty} ${item.unit || ''} available.`);
+                    remaining = currentQty - qty; itemName = item.name || ''; unit = item.unit || '';
+                    const eventRef = doc(collection(animalRef, 'careEvents'));
+                    transaction.update(stockRef, { quantity: remaining });
+                    transaction.set(doc(dataCollection('stockHistory')), {
+                        stockId, name: itemName, date: activityDate, type: 'Consumed', quantity: qty,
+                        reason: `Treatment for ${freshAnimal.name || animal.name} (${freshAnimal.code || ''})` + (note ? ` - ${note}` : ''),
+                        animalId, careEventId: eventRef.id, createdBy: userId, createdAt: serverTimestamp(),
+                    });
+                    // Care event so legacy Treat appears on timeline and duplicate checks.
+                    transaction.set(eventRef, {
+                        animalId, planItemId: '', type: 'Treatment', title: `Given ${itemName}`, status: 'Done',
+                        activityDate, activityTime, activityAt: `${activityDate}T${activityTime}`, scheduledFor: '',
+                        actualDose: String(qty), unit, route: '', note, missedReason: '', photoUrl: '',
+                        stockItemId: stockId, stockQuantity: qty,
+                        createdBy: userId, createdByName: currentMember?.name || '', doneBy: userId, doneByName: currentMember?.name || '',
+                        createdAt: serverTimestamp(), enteredAt: serverTimestamp(),
+                    });
+                    const log = { date: activityDate, type: 'Treatment', details: `Given ${qty} ${unit} of ${itemName}` + (note ? ` - ${note}` : ''), attachment: null, by: userId, byName: currentMember?.name || '' };
+                    transaction.update(animalRef, { activityLog: [log, ...(freshAnimal.activityLog || [])] });
+                    auditInTransaction(transaction, 'animal.treatment', 'animals', animalId, `Treatment ${qty} ${unit} ${itemName} for ${freshAnimal.name || animalId}`);
+                });
+                showAppAlert('Success', `Treatment recorded. ${itemName}: ${qty} ${unit} used. Remaining ${remaining}.`);
             } catch (e) {
                 console.error(e);
-                handleFirestoreError(e, 'performing treatment');
+                if (String(e.message||'').includes('Insufficient') || String(e.message||'').includes('archived')) showAppAlert('Treatment Not Saved', e.message);
+                else handleFirestoreError(e, 'performing treatment');
             }
         };
 
@@ -1146,6 +1319,7 @@
         };
 
         window.performRehome = async (animalId) => {
+            if (!requireRole(['Owner','Admin','Vet'], 'rehome animals')) return;
             try {
                 const animal = animals.find(a => a.id === animalId);
                 if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
@@ -1169,24 +1343,14 @@
                     updatedHistory[0] = { ...updatedHistory[0], followUpDate: '' };
                 }
 
-                await updateDoc(dataDoc("animals", animalId), {
-                    location: 'Rehomed',
-                    hospitalization: hospitalizationData,
-                    hospitalizationHistory: updatedHistory,
-                    dischargePlan: {
-                        ...(animal.dischargePlan || {}),
-                        dischargeDate: date,
-                        destination: 'Rehomed',
-                        returnedToOwner: 'No',
-                        notes: notes,
-                        ownerName: ownerName,
-                        contactNumber: contactNumber,
-                        address: address,
-                        idNumber: idNumber
-                    }
-                });
-
-                await addActivityLog(animalId, 'Rehomed', `Rehomed to ${ownerName}. ${notes}`);
+                await updateAnimalWithLog(animalId, (fresh) => {
+                    const hosp = { ...(fresh.hospitalization || {}) }; if (hosp.followUpDate) hosp.followUpDate = '';
+                    const hist = [...(fresh.hospitalizationHistory || [])];
+                    if (hist.length) hist[0] = { ...hist[0], followUpDate: '' };
+                    return { location: 'Rehomed', hospitalization: hosp, hospitalizationHistory: hist,
+                        dischargePlan: { ...(fresh.dischargePlan || {}), dischargeDate: date, destination: 'Rehomed',
+                            returnedToOwner: 'No', notes, ownerName, contactNumber, address, idNumber } };
+                }, 'Rehomed', `Rehomed. ${notes}`);
                 showAppAlert('Success', 'Animal rehomed and record updated.');
             } catch (e) {
                 console.error(e);
@@ -1227,6 +1391,7 @@
         };
 
         window.performDischarge = async (animalId) => {
+            if (!requireRole(['Owner','Admin','Vet'], 'discharge animals')) return;
             try {
                 const animal = animals.find(a => a.id === animalId);
                 if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
@@ -1249,20 +1414,14 @@
                     updatedHistory[0] = { ...updatedHistory[0], followUpDate: '' };
                 }
 
-                await updateDoc(dataDoc("animals", animalId), {
-                    location: newLocation, // Updates main status to 'Rehomed' or 'Sanctuary'
-                    hospitalization: hospitalizationData,
-                    hospitalizationHistory: updatedHistory,
-                    dischargePlan: {
-                        ...(animal.dischargePlan || {}),
-                        dischargeDate: date,
-                        destination: dest,
-                        returnedToOwner: dest === 'Client' ? 'Yes' : 'No', // legacy compat
-                        notes: notes
-                    }
-                });
-
-                await addActivityLog(animalId, 'Discharged', `Discharged to: ${dest}. ${notes}`);
+                await updateAnimalWithLog(animalId, (fresh) => {
+                    const hosp = { ...(fresh.hospitalization || {}) }; if (hosp.followUpDate) hosp.followUpDate = '';
+                    const hist = [...(fresh.hospitalizationHistory || [])];
+                    if (hist.length) hist[0] = { ...hist[0], followUpDate: '' };
+                    return { location: newLocation, hospitalization: hosp, hospitalizationHistory: hist,
+                        dischargePlan: { ...(fresh.dischargePlan || {}), dischargeDate: date, destination: dest,
+                            returnedToOwner: dest === 'Client' ? 'Yes' : 'No', notes } };
+                }, 'Discharged', `Discharged to: ${dest}. ${notes}`);
                 showAppAlert('Success', 'Animal discharged and record updated.');
             } catch (e) {
                 console.error(e);
@@ -1304,7 +1463,7 @@
                     </div>
                      <div>
                         <label class="block font-semibold">Attachment (optional)</label>
-                        <input id="deceasedAttachment" type="file" class="w-full text-xs">
+                        <input id="deceasedAttachment" type="file" accept="image/*,application/pdf,text/plain,.pdf,.txt" class="w-full text-xs"><p class="text-xs text-gray-500">Image, PDF or text, up to 4 MB.</p>
                     </div>
                     <div class="flex justify-end gap-2">
                         <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.openAnimalModal('${animalId}')">Cancel</button>
@@ -1316,6 +1475,7 @@
         };
 
         window.performMarkDeceased = async (animalId) => {
+            if (!requireRole(['Owner','Admin','Vet'], 'mark animals deceased')) return;
             try {
                 const animal = animals.find(a => a.id === animalId);
                 if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
@@ -1348,14 +1508,13 @@
                     updatedHistory[0] = { ...updatedHistory[0], followUpDate: '' };
                 }
 
-                await updateDoc(dataDoc("animals", animalId), {
-                    location: 'Deceased',
-                    status: 'deceased_record',
-                    hospitalization: hospitalizationData,
-                    hospitalizationHistory: updatedHistory,
-                    deceased: deceasedData
-                });
-                await addActivityLog(animalId, 'Deceased', `Date: ${deceasedData.date}. Cause: ${deceasedData.cause}`);
+                await updateAnimalWithLog(animalId, (fresh) => {
+                    const hosp = { ...(fresh.hospitalization || {}) }; if (hosp.followUpDate) hosp.followUpDate = '';
+                    const hist = [...(fresh.hospitalizationHistory || [])];
+                    if (hist.length) hist[0] = { ...hist[0], followUpDate: '' };
+                    return { location: 'Deceased', status: 'deceased_record', hospitalization: hosp,
+                        hospitalizationHistory: hist, deceased: deceasedData };
+                }, 'Deceased', `Date: ${deceasedData.date}. Cause: ${deceasedData.cause}`);
                 showAppAlert('Updated', 'Animal marked as deceased.');
             } catch (e) {
                 console.error(e);
@@ -1683,6 +1842,7 @@
                     updatedAt: serverTimestamp(),
                 };
                 await setDoc(inviteDocRef(email), invite);
+                await writeAudit('invite.create', 'invites', email, `Invited ${name} as ${role}`);
                 await displayTeamTab();
                 const box = document.getElementById('invite-message-box');
                 const text = document.getElementById('invite-message-text');
@@ -1708,6 +1868,7 @@
             if (!confirm(`Change ${target.name || target.email} from ${target.role} to ${newRole}?`)) { displayTeamTab(); return; }
             try {
                 await updateDoc(memberDocRef(memberId), { role: newRole, updatedAt: serverTimestamp(), updatedBy: userId });
+                await writeAudit('member.role', 'members', memberId, `Role changed to ${newRole}`);
                 displayTeamTab();
             } catch (error) {
                 console.error('Role change failed:', error);
@@ -1726,6 +1887,7 @@
             if (!confirm(`${active ? 'Reactivate' : 'Deactivate'} ${target.name || target.email}?`)) return;
             try {
                 await updateDoc(memberDocRef(memberId), { active, updatedAt: serverTimestamp(), updatedBy: userId });
+                await writeAudit(active ? 'member.reactivate' : 'member.deactivate', 'members', memberId, active ? 'Member reactivated' : 'Member deactivated');
                 displayTeamTab();
             } catch (error) {
                 console.error('Member activation change failed:', error);
@@ -1738,6 +1900,7 @@
             if (!confirm(`Revoke the invite for ${email}?`)) return;
             try {
                 await updateDoc(inviteDocRef(email), { status: 'revoked', updatedAt: serverTimestamp(), revokedBy: userId });
+                await writeAudit('invite.revoke', 'invites', email, 'Invite revoked');
                 displayTeamTab();
             } catch (error) {
                 console.error('Invite revoke failed:', error);
@@ -2146,7 +2309,7 @@
                 const warnings = [];
                 const seen = new Set();
                 (rows || []).forEach(row => (row.plans || []).filter(plan => plan.status === 'Active' && plan.stockItemId).forEach(plan => {
-                    const stockItem = (stockItems || []).find(s => s.id === plan.stockItemId);
+                    const stockItem = (stockItems || []).find(s => s.id === plan.stockItemId && !s.archived);
                     if (!stockItem) return;
                     const forecast = CareLogic.stockForecast(plan, stockItem);
                     if (forecast.daysLeft !== null && forecast.daysLeft <= 7) {
@@ -2194,7 +2357,7 @@
                 ];
                 return { today, yesterday, overdueToday, dueNext12, missedYesterday, noCareToday, watchList, lowStock, newAdmissions, openNotes, summaryText: lines.join('\n') };
             };
-            const buildAlerts = (rows, stockItems, now = new Date()) => {
+            const buildAlerts = (rows, stockItems, now = new Date(), vehicleItems = []) => {
                 const today = CareLogic.dateKey(now);
                 const alerts = [];
                 const add = (severity, category, title, detail, animal = null, date = today) => alerts.push({ severity, category, title, detail, animalId: animal?.id || '', animalName: animal?.name || '', date });
@@ -2203,7 +2366,7 @@
                     if (task.status === 'Missed') add(task.plan.type === 'Medication' ? 'Critical' : 'Warning', 'Missed care', `${animal.name}: ${task.plan.name} missed`, `Planned ${task.date} ${task.time}. ${task.event?.missedReason || ''}`, animal, task.date);
                 });
                 lowStockWarnings(rows, stockItems).forEach(w => add(w.daysLeft <= 3 ? 'Critical' : 'Warning', 'Low stock', `${w.stockItem.name} running low`, `${w.animal.name}, ${w.plan.name}, about ${w.daysLeft} days left. Weekly need ${w.weeklyNeed} ${w.stockItem.unit || ''}.`, w.animal));
-                (stockItems || []).forEach(stockItem => {
+                (stockItems || []).filter(item => !item.archived).forEach(stockItem => {
                     if (!stockItem.expiry) return;
                     const days = diffDays(today, stockItem.expiry);
                     if (days < 0) add('Critical', 'Expired stock', `${stockItem.name} expired`, `Expiry ${stockItem.expiry}, quantity ${stockItem.quantity} ${stockItem.unit || ''}. Do not use until Admin or Vet checks it.`, null, stockItem.expiry);
@@ -2217,12 +2380,33 @@
                     const latest = [...eventDates, ...legacyDates].sort().pop() || admissionDate(animal);
                     if (latest && diffDays(latest, today) >= 14) add(diffDays(latest, today) >= 30 ? 'Critical' : 'Warning', 'No activity', `${animal.name} has no recent activity`, `Last activity ${latest}, ${diffDays(latest, today)} days ago.`, animal, latest);
                     const followUp = animal.hospitalization?.followUpDate;
-                    if (animal.location === 'Hospitalized' && followUp && diffDays(today, followUp) <= 2) {
+                    if (['Hospitalized','OPD'].includes(animal.location) && followUp && diffDays(today, followUp) <= 2) {
                         add(diffDays(today, followUp) < 0 ? 'Critical' : 'Warning', 'Follow-up due', `${animal.name} hospital follow-up`, `Follow-up date ${followUp}${animal.hospitalization?.hospitalName ? `, ${animal.hospitalization.hospitalName}` : ''}.`, animal, followUp);
                     }
                     (row.plans || []).filter(plan => plan.status === 'Active' && plan.endDate).forEach(plan => {
                         const days = diffDays(today, plan.endDate);
                         if (days >= 0 && days <= 7) add(days <= 2 ? 'Warning' : 'Info', 'Care plan ending', `${animal.name}: ${plan.name} ends soon`, `End date ${plan.endDate}, ${days} days left. Vet to review before it ends.`, animal, plan.endDate);
+                    });
+                });
+                (rows || []).forEach(row => {
+                    (row.plans || []).filter(plan => plan.status === 'Active').forEach(plan => {
+                        if (plan.stockItemId && !(stockItems || []).some(item => item.id === plan.stockItemId && !item.archived)) {
+                            add('Critical', 'Broken stock link', `${row.animal.name}: ${plan.name} stock link broken`,
+                                'Linked stock item is missing or archived. Vet or Admin to relink before next dose.', row.animal);
+                        }
+                        if (['Medication','Treatment'].includes(plan.type) && (!plan.dose || plan.dose === 'Vet to fill')) {
+                            add('Warning', 'Missing dose', `${row.animal.name}: ${plan.name} has no dose`,
+                                'Active medication plan needs a vet written dose.', row.animal);
+                        }
+                    });
+                });
+                (vehicleItems || []).forEach(vehicle => {
+                    [['Revenue licence', vehicle.revenueLicenseNextDate], ['Eco test', vehicle.ecoTestNextDate],
+                     ['Insurance', vehicle.insuranceNextDate]].forEach(([label, date]) => {
+                        if (!date) return;
+                        const days = diffDays(today, date);
+                        if (days < 0) add('Critical', 'Vehicle document expired', `${vehicle.name}: ${label} expired`, `${label} date ${date}.`, null, date);
+                        else if (days <= 30) add(days <= 7 ? 'Warning' : 'Info', 'Vehicle document due', `${vehicle.name}: ${label} due soon`, `${label} date ${date}, ${days} days left.`, null, date);
                     });
                 });
                 const rank = { Critical: 0, Warning: 1, Info: 2 };
@@ -2275,10 +2459,10 @@
                 const text = String(value ?? '');
                 return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
             };
-            const toCsv = (rows) => {
-                if (!rows?.length) return '';
-                const headers = Object.keys(rows[0]);
-                return [headers.join(','), ...rows.map(row => headers.map(h => csvEscape(row[h])).join(','))].join('\n');
+            const toCsv = (rows, headers = null) => {
+                const cols = headers || (rows?.length ? Object.keys(rows[0]) : ['note']);
+                if (!rows?.length) return [cols.join(','), cols.map((c, i) => i === 0 ? 'No records in range' : '').join(',')].join('\n');
+                return [cols.join(','), ...rows.map(row => cols.map(h => csvEscape(row[h])).join(','))].join('\n');
             };
             const weightEntries = (animal, events) => {
                 const entries = CareLogic.activeEvents(events || [])
@@ -2295,7 +2479,7 @@
         // OPERATIONS_LOGIC_END
 
         let careState = null;
-        let careBoardState = { loaded: false, rows: [], location: 'All', species: 'All', type: 'All', weekStart: CareLogic.startOfWeek(CareLogic.dateKey(new Date())) };
+        let careBoardState = { loaded: false, rows: [], location: 'All', species: 'All', type: 'All', search: '', weekStart: CareLogic.startOfWeek(CareLogic.dateKey(new Date())) };
         const careTaskCache = new Map();
         const CARE_TYPES = ['Medication', 'Diet', 'Exercise', 'Treatment', 'Other care'];
         const CARE_ICONS = { Medication: '💊', Diet: '🥣', Exercise: '🐾', Treatment: '🩺', Vet: '🏥', Weight: '⚖️', Behaviour: '💬', Photo: '📷', Note: '📝', 'Other care': '🤲' };
@@ -2312,13 +2496,54 @@
             return `<span class="pill ${colours[status] || 'bg-gray-100 text-gray-700'}">${esc(status)}</span>`;
         };
 
-        async function loadCareData(animalId) {
-            const [plansSnap, eventsSnap] = await Promise.all([getDocs(carePlanCollection(animalId)), getDocs(careEventCollection(animalId))]);
-            return {
+        // Bounded care loading. Profile loads latest 1000 events, board and
+        // operations load a date window. Results cached 60 seconds, and
+        // bulk loads run with limited concurrency so 400 plus animals do
+        // not fire 800 queries at once.
+        const careDataCache = new Map();
+        async function loadCareData(animalId, options = {}) {
+            const since = options.since || '';
+            const until = options.until || '';
+            const eventLimit = options.eventLimit || 1000;
+            const cacheKey = `${animalId}|${since}|${until}|${eventLimit}`;
+            const cached = careDataCache.get(cacheKey);
+            if (cached && !options.force && Date.now() - cached.at < 60000) return cached.data;
+            let eventsQuery = careEventCollection(animalId);
+            const constraints = [];
+            if (since) constraints.push(where('activityDate', '>=', since));
+            if (until) constraints.push(where('activityDate', '<=', until));
+            constraints.push(orderBy('activityDate', 'desc'), limit(eventLimit));
+            eventsQuery = query(eventsQuery, ...constraints);
+            const [plansSnap, eventsSnap] = await Promise.all([
+                getDocs(query(carePlanCollection(animalId), limit(200))),
+                getDocs(eventsQuery),
+            ]);
+            const data = {
                 plans: plansSnap.docs.map(d => ({ id: d.id, ...d.data() })),
                 events: eventsSnap.docs.map(d => ({ id: d.id, ...d.data() })),
+                eventsTruncated: eventsSnap.size >= eventLimit,
             };
+            careDataCache.set(cacheKey, { at: Date.now(), data });
+            return data;
         }
+        async function loadCareRows(animalList, options = {}) {
+            const rows = new Array(animalList.length);
+            let next = 0;
+            const workers = Array.from({ length: Math.min(8, animalList.length || 1) }, async () => {
+                while (next < animalList.length) {
+                    const index = next++;
+                    const animal = animalList[index];
+                    rows[index] = { animal, ...(await loadCareData(animal.id, options)) };
+                }
+            });
+            await Promise.all(workers);
+            return rows;
+        }
+        const careWindowSince = (days) => {
+            const d = new Date(); d.setDate(d.getDate() - days);
+            return d.toISOString().slice(0, 10);
+        };
+        const isCareActiveAnimal = (animal) => animal.status !== 'deleted' && !['Rehomed','Deceased','Deleted'].includes(animal.location);
 
         window.showProfileSection = (section) => {
             if (!careState) return;
@@ -2417,7 +2642,7 @@
         window.openCarePlanModal = (animalId, planId = '') => {
             if (!requireRole(['Owner', 'Admin', 'Vet'], 'change care plans')) return;
             const plan = careState?.plans.find(p => p.id === planId) || {};
-            const stockOptions = `<option value="">No stock link</option>` + stock.map(s => `<option value="${s.id}" ${plan.stockItemId === s.id ? 'selected' : ''}>${esc(s.name)} (${esc(s.quantity)} ${esc(s.unit || '')})</option>`).join('');
+            const stockOptions = `<option value="">No stock link</option>` + stock.filter(item => !item.archived || item.id === plan.stockItemId).map(s => `<option value="${s.id}" ${plan.stockItemId === s.id ? 'selected' : ''}>${esc(s.name)} (${esc(s.quantity)} ${esc(s.unit || '')})</option>`).join('');
             modalHeader.innerHTML = `<h2 class="text-2xl font-bold">${planId ? 'Edit' : 'Add'} care plan</h2>`;
             modalBody.innerHTML = `<form id="carePlanForm" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
                 <div><label class="font-semibold">Type</label><select name="type" class="w-full p-3 border rounded">${CARE_TYPES.map(t => `<option ${plan.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -2458,8 +2683,8 @@
                 updatedBy: userId, updatedByName: memberName(), updatedAt: serverTimestamp(),
             };
             try {
-                if (planId) await updateDoc(doc(carePlanCollection(animalId), planId), payload);
-                else await addDoc(carePlanCollection(animalId), { ...payload, createdBy: userId, createdByName: memberName(), createdAt: serverTimestamp() });
+                if (planId) { await updateDoc(doc(carePlanCollection(animalId), planId), payload); await writeAudit('careplan.update', 'animals', animalId, `Care plan updated: ${payload.name}, ${payload.status}`); }
+                else { const ref = await addDoc(carePlanCollection(animalId), { ...payload, createdBy: userId, createdByName: memberName(), createdAt: serverTimestamp() }); await writeAudit('careplan.create', 'animals', animalId, `Care plan created: ${payload.name}`); }
                 window.openAnimalModal(animalId);
                 setTimeout(() => window.showProfileSection('careplan'), 50);
             } catch (error) { handleFirestoreError(error, 'saving care plan'); }
@@ -2474,6 +2699,7 @@
             }
             try {
                 await updateDoc(doc(carePlanCollection(animalId), planId), { status, stopReason, updatedBy: userId, updatedByName: memberName(), updatedAt: serverTimestamp() });
+                await writeAudit('careplan.status', 'animals', animalId, `Care plan status ${status}`);
                 await refreshCareProfile();
             } catch (error) { handleFirestoreError(error, 'updating care plan status'); }
         };
@@ -2493,7 +2719,7 @@
                     <button class="care-btn bg-red-100 text-red-800 px-4 rounded" onclick="window.completeCareTask('${animal.id}','${task.key}','Missed')">Missed</button>
                     <button class="care-btn bg-gray-200 px-4 rounded" onclick="window.completeCareTask('${animal.id}','${task.key}','Skipped')">Skipped</button>
                 </div>` : ''}
-                ${event && event.status === 'Done' && !event.legacy ? `<button class="care-btn mt-2 bg-yellow-100 px-4 rounded" onclick="window.voidCareEvent('${animal.id}','${event.id}')">Undo or correct</button>` : ''}
+                ${event && event.status === 'Done' && !event.legacy && canRecordCare() ? `<button class="care-btn mt-2 bg-yellow-100 px-4 rounded" onclick="window.voidCareEvent('${animal.id}','${event.id}')">Undo or correct</button>` : ''}
             </div>`;
         }
 
@@ -2726,7 +2952,7 @@
                 let photoUrl = '';
                 const photoFile = form.querySelector('[name="photoFile"]')?.files?.[0];
                 if (photoFile) {
-                    if (!validateFileSize(photoFile)) return;
+                    if (!validateUploadFile(photoFile, 'image')) return;
                     const base64 = await fileToBase64(photoFile);
                     photoUrl = await uploadFile(base64, `animals/${animalId}/care/${Date.now()}_${photoFile.name}`, photoFile.type);
                 }
@@ -2805,34 +3031,56 @@
             if (!original) return showAppAlert('Not found', 'Refresh and try again.');
             if (!canManageCarePlan() && original.createdBy !== userId && original.doneBy !== userId) return showAppAlert('Access restricted', 'Carers can only undo their own entries. Ask a Vet or Admin to correct this.');
             try {
-                const correctionRef = doc(careEventCollection(animalId));
-                const restoreStock = original.stockItemId && Number(original.stockQuantity) > 0 && hasRole(['Owner', 'Admin']);
+                // Deterministic correction id, a second void finds the
+                // existing correction in the transaction and stops, so
+                // stock can never be restored twice.
+                const correctionRef = doc(careEventCollection(animalId), `void_${eventId}`);
+                const originalRef = doc(careEventCollection(animalId), eventId);
+                let stockRestored = false, alreadyVoided = false;
                 await runTransaction(db, async (transaction) => {
-                    let stockData = null;
-                    const stockRef = restoreStock ? dataDoc('stock', original.stockItemId) : null;
-                    if (stockRef) {
-                        const snap = await transaction.get(stockRef);
-                        if (snap.exists()) stockData = snap.data();
-                    }
+                    const [correctionSnap, originalSnap] = await Promise.all([
+                        transaction.get(correctionRef), transaction.get(originalRef)]);
+                    if (correctionSnap.exists()) { alreadyVoided = true; return; }
+                    if (!originalSnap.exists()) throw new Error('Original care entry not found.');
+                    const fresh = originalSnap.data();
+                    const canRestore = GapFixLogic.shouldRestoreStock(fresh, false) && hasRole(['Owner', 'Admin']);
+                    let stockData = null; const stockRef = canRestore ? dataDoc('stock', fresh.stockItemId) : null;
+                    if (stockRef) { const snap = await transaction.get(stockRef); if (snap.exists()) stockData = snap.data(); }
+                    stockRestored = Boolean(stockRef && stockData);
                     transaction.set(correctionRef, {
-                        animalId, planItemId: original.planItemId || '', type: original.type || 'Note',
-                        title: `Correction, ${original.title || 'care entry'}`, status: 'Voided', correctionOf: eventId,
-                        activityDate: original.activityDate || CareLogic.eventDate(original), activityTime: original.activityTime || '',
-                        activityAt: original.activityAt || '', scheduledFor: original.scheduledFor || '',
-                        note: reason, missedReason: '', correctionNote: reason,
+                        animalId, planItemId: fresh.planItemId || '', type: fresh.type || 'Note',
+                        title: `Correction, ${fresh.title || 'care entry'}`, status: 'Voided', correctionOf: eventId,
+                        activityDate: fresh.activityDate || CareLogic.eventDate(fresh), activityTime: fresh.activityTime || '',
+                        activityAt: fresh.activityAt || '', scheduledFor: fresh.scheduledFor || '',
+                        note: reason, missedReason: '', correctionNote: reason, stockRestored,
+                        stockItemId: fresh.stockItemId || '', stockQuantity: Number(fresh.stockQuantity) || 0,
                         createdBy: userId, createdByName: memberName(), doneBy: userId, doneByName: memberName(),
                         createdAt: serverTimestamp(), enteredAt: serverTimestamp(),
                     });
-                    if (stockRef && stockData) {
-                        transaction.update(stockRef, { quantity: (Number(stockData.quantity) || 0) + Number(original.stockQuantity) });
+                    if (!stockRestored && fresh.stockItemId && Number(fresh.stockQuantity) > 0 && fresh.status === 'Done') {
+                        // Vet or Carer cannot increase stock. Record a pending
+                        // adjustment for Admin instead of losing the restore.
+                        transaction.set(doc(dataCollection('stockAdjustments')), {
+                            stockId: fresh.stockItemId, quantity: Number(fresh.stockQuantity),
+                            animalId, careEventId: eventId, correctionId: correctionRef.id,
+                            reason: `Care void stock restore pending. ${reason}`,
+                            status: 'Pending', createdBy: userId, createdByName: memberName(),
+                            createdAt: serverTimestamp(),
+                        });
+                    }
+                    if (stockRestored) {
+                        transaction.update(stockRef, { quantity: (Number(stockData.quantity) || 0) + Number(fresh.stockQuantity) });
                         transaction.set(doc(dataCollection('stockHistory')), {
-                            stockId: original.stockItemId, name: stockData.name || '', date: CareLogic.dateKey(new Date()),
-                            type: 'Returned', quantity: Number(original.stockQuantity), reason: `Care correction for ${animal.name}, ${reason}`,
+                            stockId: fresh.stockItemId, name: stockData.name || '', date: CareLogic.dateKey(new Date()),
+                            type: 'Returned', quantity: Number(fresh.stockQuantity), reason: `Care correction for ${animal?.name || animalId}, ${reason}`,
                             animalId, careEventId: correctionRef.id, createdBy: userId, createdAt: serverTimestamp(),
                         });
                     }
+                    auditInTransaction(transaction, 'care.void', 'animals', animalId, `Care entry voided${stockRestored ? ', stock restored once' : ''}`);
                 });
-                if (original.stockItemId && Number(original.stockQuantity) > 0 && !restoreStock) showAppAlert('Correction saved', 'History was voided. Stock was not restored automatically because your role cannot increase stock. Ask Admin to adjust stock if needed.');
+                if (alreadyVoided) return showAppAlert('Already Voided', 'This entry was already voided. Stock was not restored again.');
+                careDataCache.clear();
+                if (original.stockItemId && Number(original.stockQuantity) > 0 && !stockRestored) showAppAlert('Correction saved', 'History was voided. Stock was not restored automatically. A pending stock adjustment request was recorded for Admin to approve.');
                 if (careState?.animalId === animalId) await refreshCareProfile();
                 if (document.getElementById('careweek')?.classList.contains('active')) await displayCareBoard(true);
                 if (document.getElementById('handover')?.classList.contains('active')) await displayHandover(true);
@@ -2845,11 +3093,9 @@
             if (!container) return;
             container.innerHTML = '<p class="text-gray-500">Loading Care This Week...</p>';
             try {
-                const rows = await Promise.all(animals.filter(a => a.status !== 'deleted').map(async (animal) => {
-                    const data = await loadCareData(animal.id);
-                    return { animal, ...data };
-                }));
-                careBoardState.rows = rows;
+                const since = careBoardState.weekStart < careWindowSince(90) ? careBoardState.weekStart : careWindowSince(90);
+                careBoardState.rows = await loadCareRows(animals.filter(isCareActiveAnimal),
+                    { since, eventLimit: 500, force });
                 careBoardState.loaded = true;
                 renderCareBoard();
             } catch (error) {
@@ -2869,6 +3115,7 @@
                 CareLogic.generateDueTasks(row.plans, row.events, dates[0], dates[6]).forEach(task => allTasks.push({ animal: row.animal, task }));
             });
             const filtered = allTasks.filter(({ animal, task }) =>
+                GapFixLogic.moduleSearchMatch(animal, careBoardState.search, ['name','code','species','breed']) &&
                 (careBoardState.location === 'All' || animal.location === careBoardState.location) &&
                 (careBoardState.species === 'All' || animal.species === careBoardState.species) &&
                 (careBoardState.type === 'All' || task.plan.type === careBoardState.type));
@@ -2882,15 +3129,16 @@
                 <div class="flex flex-wrap gap-2"><button class="care-btn bg-gray-200 px-4 rounded" onclick="window.changeBoardWeek(-7)">Previous</button>
                 <button class="care-btn bg-blue-600 text-white px-4 rounded" onclick="window.changeBoardWeek(0,true)">This week</button>
                 <button class="care-btn bg-gray-200 px-4 rounded" onclick="window.changeBoardWeek(7)">Next</button>
-                <button class="care-btn bg-gray-700 text-white px-4 rounded" onclick="window.printDailyCareSheet()">Print daily sheet</button><button class="care-btn bg-indigo-600 text-white px-4 rounded" onclick="document.querySelector('[data-tab=handover]').click()">Handover</button><button class="care-btn bg-red-600 text-white px-4 rounded" onclick="document.querySelector('[data-tab=alerts]').click()">Alerts</button><button class="care-btn bg-green-700 text-white px-4 rounded" onclick="window.openCareExport()">Care export</button></div></div>
+                <button class="care-btn bg-gray-700 text-white px-4 rounded" onclick="window.printDailyCareSheet()">Print daily sheet</button><button class="care-btn bg-indigo-600 text-white px-4 rounded" onclick="document.querySelector('[data-tab=handover]').click()">Handover</button><button class="care-btn bg-red-600 text-white px-4 rounded" onclick="document.querySelector('[data-tab=alerts]').click()">Alerts</button>${hasRole(['Owner','Admin','Vet','Carer','Viewer']) ? '<button class="care-btn bg-green-700 text-white px-4 rounded" onclick="window.openCareExport()">Care export</button>' : ''}</div></div>
                 <div class="flex flex-wrap gap-3 mb-5">
+                    <input type="text" value="${esc(careBoardState.search)}" placeholder="Search animal name or code" class="p-3 border rounded" oninput="window.setBoardFilter('search',this.value)">
                     <select class="p-3 border rounded" onchange="window.setBoardFilter('location',this.value)">${['All','Sanctuary','Hospitalized','Isolation Area','OPD','Rehomed'].map(x => `<option ${careBoardState.location === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
                     <select class="p-3 border rounded" onchange="window.setBoardFilter('species',this.value)"><option>All</option>${species.map(x => `<option ${careBoardState.species === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
                     <select class="p-3 border rounded" onchange="window.setBoardFilter('type',this.value)">${['All',...CARE_TYPES].map(x => `<option ${careBoardState.type === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
                 </div>
                 <h3 class="text-xl font-bold mb-3">Today, ${formatCareDate(todayKey)}</h3>
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-8">${todayTasks.map(({ animal, task }) => `
-                    <div class="flex gap-3"><img src="${animal.picture || 'https://placehold.co/80x80/cccccc/333333?text=No+Image'}" class="w-14 h-14 rounded-full object-cover" onerror="this.src='https://placehold.co/80x80/cccccc/333333?text=No+Image'">
+                    <div class="flex gap-3"><img src="${esc(animal.picture || 'https://placehold.co/80x80/cccccc/333333?text=No+Image')}" class="w-14 h-14 rounded-full object-cover" onerror="this.src='https://placehold.co/80x80/cccccc/333333?text=No+Image'">
                     <div class="flex-grow">${taskCard(animal, task, true)}</div></div>`).join('') || '<p class="text-gray-500">No planned care today for these filters.</p>'}</div>
                 <h3 class="text-xl font-bold mb-3">Week board</h3>
                 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">${dates.map(date => {
@@ -2904,7 +3152,7 @@
 
         window.changeBoardWeek = (days, reset = false) => {
             careBoardState.weekStart = reset ? CareLogic.startOfWeek(CareLogic.dateKey(new Date())) : CareLogic.addDays(careBoardState.weekStart, days);
-            renderCareBoard();
+            displayCareBoard();
         };
         window.setBoardFilter = (key, value) => { careBoardState[key] = value; renderCareBoard(); };
         window.printDailyCareSheet = () => {
@@ -2932,11 +3180,8 @@
             if (operationsState.loaded && !force && Date.now() - operationsState.lastLoadedAt < 60000) return operationsState;
             operationsState.loading = true;
             try {
-                const rows = await Promise.all(animals.filter(a => a.status !== 'deleted').map(async (animal) => {
-                    const data = await loadCareData(animal.id);
-                    return { animal, ...data };
-                }));
-                operationsState.rows = rows;
+                operationsState.rows = await loadCareRows(animals.filter(isCareActiveAnimal),
+                    { since: careWindowSince(90), eventLimit: 500, force });
                 try {
                     const templateSnap = await getDocs(dataCollection('careTemplates'));
                     operationsState.customTemplates = templateSnap.docs.map(d => ({ id: d.id, ...d.data(), builtIn: false }));
@@ -2946,7 +3191,7 @@
                     operationsState.handoverNotes = noteSnap.docs.map(d => ({ id: d.id, ...d.data() }))
                         .sort((a, b) => String(b.shiftDate || '').localeCompare(String(a.shiftDate || '')));
                 } catch (error) { console.warn('Handover notes could not load', error); operationsState.handoverNotes = []; }
-                operationsState.alerts = OperationsLogic.buildAlerts(rows, stock, new Date());
+                operationsState.alerts = OperationsLogic.buildAlerts(operationsState.rows, stock.filter(item => !item.archived), new Date(), vehicles);
                 operationsState.loaded = true;
                 operationsState.lastLoadedAt = Date.now();
                 updateAlertsBadge();
@@ -3053,6 +3298,7 @@
                     createdBy: userId, createdByName: memberName(), createdAt: serverTimestamp(),
                     updatedBy: userId, updatedAt: serverTimestamp(),
                 });
+                await writeAudit('handover.create', 'handoverNotes', '', 'Handover note added');
                 await displayHandover(true);
             } catch (error) { handleFirestoreError(error, 'saving handover note'); }
         };
@@ -3064,6 +3310,7 @@
                     status: 'Resolved', resolvedBy: userId, resolvedByName: memberName(),
                     resolvedAt: serverTimestamp(), updatedBy: userId, updatedAt: serverTimestamp(),
                 });
+                await writeAudit('handover.resolve', 'handoverNotes', noteId, 'Handover note resolved');
                 await displayHandover(true);
             } catch (error) { handleFirestoreError(error, 'resolving handover note'); }
         };
@@ -3252,6 +3499,8 @@
                     });
                 });
                 await batch.commit();
+                careDataCache.clear();
+                await writeAudit('careplan.template.apply', 'animals', animalId, 'Care template applied');
                 window.openAnimalModal(animalId);
                 setTimeout(() => window.showProfileSection('careplan'), 50);
             } catch (error) { handleFirestoreError(error, 'applying care template'); }
@@ -3303,6 +3552,7 @@
             if (!confirm(`Delete custom template ${template?.name || ''}? Animal care plans already created from it will not change.`)) return;
             try {
                 await deleteDoc(dataDoc('careTemplates', templateId));
+                await writeAudit('template.delete', 'careTemplates', templateId, 'Custom care template deleted');
                 await window.openCareTemplates(animalId);
             } catch (error) { handleFirestoreError(error, 'deleting custom template'); }
         };
@@ -3339,8 +3589,11 @@
             const duplicate = selected.some(event => CareLogic.duplicateDose(careState.events, { type: event.type, title: event.title, planItemId: event.planItemId || '', activityAt: `${activityDate}T${activityTime}` }));
             if (duplicate && !confirm('A similar entry exists today within 2 hours. Copy anyway?')) return;
             try {
-                for (const event of selected) {
-                    await writeCareEventWithStock(animal, {
+                // One batch, all copied entries save together or none do.
+                // Diet and exercise copies do not deduct stock.
+                const batch = writeBatch(db);
+                selected.forEach(event => {
+                    batch.set(doc(careEventCollection(animalId)), {
                         animalId, planItemId: event.planItemId || '', type: event.type, title: event.title, status: 'Done',
                         activityDate, activityTime, activityAt: `${activityDate}T${activityTime}`, scheduledFor: '',
                         actualDose: event.actualDose || '', unit: event.unit || '', route: event.route || '',
@@ -3348,8 +3601,12 @@
                         durationMinutes: Number(event.durationMinutes) || 0, tolerance: event.tolerance || '',
                         weight: '', note: `Copied from yesterday. ${event.note || ''}`.trim(), missedReason: '',
                         photoUrl: '', stockItemId: '', stockQuantity: 0, copiedFromEventId: event.id,
-                    }, '', 0);
-                }
+                        createdBy: userId, createdByName: memberName(), doneBy: userId, doneByName: memberName(),
+                        createdAt: serverTimestamp(), enteredAt: serverTimestamp(),
+                    });
+                });
+                await batch.commit();
+                careDataCache.clear();
                 window.openAnimalModal(animalId);
                 setTimeout(() => window.showProfileSection('timeline'), 50);
             } catch (error) { handleFirestoreError(error, 'copying yesterday care'); }
@@ -3393,8 +3650,8 @@
             try {
                 let rows;
                 if (data.scope === 'all') {
-                    await loadOperationsData(true);
-                    rows = operationsState.rows;
+                    rows = await loadCareRows(animals.filter(a => a.status !== 'deleted'),
+                        { since: data.fromDate, until: data.toDate, eventLimit: 5000, force: true });
                 } else {
                     const animal = animals.find(a => a.id === data.scope);
                     const care = careState?.animalId === data.scope ? { plans: careState.plans, events: careState.events } : await loadCareData(data.scope);
@@ -3411,6 +3668,7 @@
                     utils.book_append_sheet(workbook, utils.json_to_sheet(exported.plans.length ? exported.plans : [{ note: 'No care plans in range' }]), 'Care Plans');
                     writeFileXLSX(workbook, `BawBaw_Care_Export_${stamp}.xlsx`);
                 }
+                await writeAudit('care.export', 'animals', data.scope, `Care export ${exported.events.length} events, ${exported.plans.length} plans`);
                 showAppAlert('Export ready', `${exported.events.length} care events and ${exported.plans.length} care plan items exported.`);
             } catch (error) { handleFirestoreError(error, 'exporting care data'); }
         };
@@ -3505,6 +3763,7 @@
                                 <option value="All">All Statuses</option>
                                 <option value="Sanctuary">In Sanctuary</option>
                                 <option value="Hospitalized">Hospitalized</option>
+                                <option value="Isolation Area">Isolation Area</option>
                                 <option value="OPD">OPD Treated</option>
                                 <option value="Rehomed">Rehomed</option>
                                 <option value="Deceased">Deceased</option>
@@ -3512,7 +3771,7 @@
                             </select>
                         </div>
                         <div class="flex gap-4">
-                            <button onclick="window.openAddEditAnimalModal()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Admit Animal</button>
+                            ${hasRole(['Owner','Admin','Vet']) ? '<button onclick="window.openAddEditAnimalModal()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Admit Animal</button>' : '<span class="text-sm text-gray-500">Admit Animal is Vet, Admin and Owner only.</span>'}
                         </div>
                     </div>
                      <div id="animal-summary-bar" class="mt-4 text-sm font-semibold text-gray-700"></div>
@@ -3530,7 +3789,9 @@
             const searchTerm = document.getElementById('searchInput').value.toLowerCase();
             
             const filteredAnimals = animals.filter(animal => {
-                const searchMatch = (animal.name?.toLowerCase().includes(searchTerm) || animal.code?.toLowerCase().includes(searchTerm) || animal.microchipNo?.toLowerCase().includes(searchTerm) || animal.serialNo?.toLowerCase().includes(searchTerm));
+                const searchMatch = GapFixLogic.moduleSearchMatch(
+                    { ...animal, hospital: animal.hospitalization?.hospitalName || '', condition: animal.admissionContext?.condition || '' },
+                    searchTerm, ['name','code','microchipNo','serialNo','species','breed','sex','age','location','hospital','condition','caseNumber']);
                 const typeMatch = (typeFilter === 'All') || (animal.type === typeFilter);
 
                 if (locationFilter === 'Deleted') {
@@ -3545,7 +3806,8 @@
             const grid = document.getElementById('animalGrid');
             if (!grid) return;
             grid.innerHTML = '';
-            filteredAnimals.forEach(animal => {
+            const pageSize = window.__animalPageSize || 60;
+            filteredAnimals.slice(0, pageSize).forEach(animal => {
                 const card = document.createElement('div');
                 card.className = 'bg-white rounded-lg shadow-md p-4 flex flex-col items-center text-center cursor-pointer hover:shadow-lg transition';
                 
@@ -3559,7 +3821,7 @@
                 })();
 
                 card.innerHTML = `
-                    <img src="${animal.picture || 'https://placehold.co/200x200/cccccc/333333?text=No+Image'}" alt="${esc(animal.name)}" class="w-24 h-24 rounded-full object-cover mb-2" onerror="this.onerror=null;this.src='https://placehold.co/200x200/cccccc/333333?text=No+Image';">
+                    <img src="${esc(animal.picture || 'https://placehold.co/200x200/cccccc/333333?text=No+Image')}" alt="${esc(animal.name)}" class="w-24 h-24 rounded-full object-cover mb-2" onerror="this.onerror=null;this.src='https://placehold.co/200x200/cccccc/333333?text=No+Image';">
                     <h3 class="text-lg font-bold text-gray-800 flex items-center justify-center">
                         ${esc(animal.name)}
                         ${needsUpdate ? '<span class="ml-2 w-3 h-3 bg-red-500 rounded-full" title="Bi-weekly update overdue"></span>' : ''}
@@ -3572,12 +3834,19 @@
                 grid.appendChild(card);
             });
 
+            if (filteredAnimals.length > pageSize) {
+                const more = document.createElement('button');
+                more.className = 'bg-gray-700 text-white font-bold py-2 px-4 rounded-lg';
+                more.textContent = `Show more animals (${filteredAnimals.length - pageSize} remaining)`;
+                more.addEventListener('click', () => { window.__animalPageSize = pageSize + 60; renderAnimalGrid(); });
+                grid.appendChild(more);
+            }
             // Update summary bar
             const summaryBar = document.getElementById('animal-summary-bar');
             if (summaryBar) {
                 const typeText = typeFilter === 'All' ? 'Animals' : `${esc(typeFilter)} Animals`;
                 const locationText = locationFilter === 'All' ? '' : `in ${esc(locationFilter)}`;
-                summaryBar.textContent = `Showing ${filteredAnimals.length} ${typeText} ${locationText}`;
+                summaryBar.textContent = `Showing ${Math.min(filteredAnimals.length, pageSize)} of ${filteredAnimals.length} ${typeText} ${locationText}`;
             }
         }
         
@@ -3612,13 +3881,13 @@
                     <button onclick="window.print()" class="care-btn bg-gray-600 text-white px-3 rounded text-sm">Print</button>
                     <button onclick="window.generateAdmissionReport('${animal.id}')" class="care-btn bg-purple-500 text-white px-3 rounded text-sm">PDF</button>
                     <button onclick="window.openVetTimelineExport('${animal.id}')" class="care-btn bg-indigo-600 text-white px-3 rounded text-sm">Vet timeline</button>
-                    <button onclick="window.openCareExport('${animal.id}')" class="care-btn bg-green-700 text-white px-3 rounded text-sm">Care export</button>
-                    <button onclick="window.openTreatModal('${animal.id}')" class="care-btn bg-green-500 text-white px-3 rounded text-sm">Treat</button>
-                    <button onclick="window.openHospitalizeModal('${animal.id}')" class="care-btn bg-indigo-500 text-white px-3 rounded text-sm">Hospitalize</button>
+                    ${hasRole(['Owner','Admin','Vet','Carer','Viewer']) ? `<button onclick="window.openCareExport('${animal.id}')" class="care-btn bg-green-700 text-white px-3 rounded text-sm">Care export</button>` : ''}
+                    ${canRecordCare() ? `<button onclick="window.openTreatModal('${animal.id}')" class="care-btn bg-green-500 text-white px-3 rounded text-sm">Treat</button>` : ''}
+                    ${canManageCarePlan() ? `<button onclick="window.openHospitalizeModal('${animal.id}')" class="care-btn bg-indigo-500 text-white px-3 rounded text-sm">Hospitalize</button>
                     <button onclick="window.openDischargeModal('${animal.id}')" class="care-btn bg-blue-500 text-white px-3 rounded text-sm">Discharge</button>
                     <button onclick="window.openRehomeModal('${animal.id}')" class="care-btn bg-teal-500 text-white px-3 rounded text-sm">Rehome</button>
                     <button onclick="window.openDeceasedModal('${animal.id}')" class="care-btn bg-gray-500 text-white px-3 rounded text-sm">Deceased</button>
-                    <button onclick="window.openAddEditAnimalModal('${animal.id}')" class="care-btn bg-yellow-500 text-white px-3 rounded text-sm">Edit</button>
+                    <button onclick="window.openAddEditAnimalModal('${animal.id}')" class="care-btn bg-yellow-500 text-white px-3 rounded text-sm">Edit</button>` : ''}
                 </div></div>`;
             modalBody.innerHTML = `
                 <div id="care-load-error" class="mb-3"></div>
@@ -3629,7 +3898,7 @@
 
                 <section data-profile-section="overview">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                        <div><img src="${animal.picture || 'https://placehold.co/200x200/cccccc/333333?text=No+Image'}" class="w-full h-auto rounded-lg object-cover" onerror="this.onerror=null;this.src='https://placehold.co/200x200/cccccc/333333?text=No+Image';"></div>
+                        <div><img src="${esc(animal.picture || 'https://placehold.co/200x200/cccccc/333333?text=No+Image')}" class="w-full h-auto rounded-lg object-cover" onerror="this.onerror=null;this.src='https://placehold.co/200x200/cccccc/333333?text=No+Image';"></div>
                         <div class="md:col-span-2 space-y-2 text-sm">
                             ${renderDetail('Appointment No', animal.code)}
                             ${renderDetail('Microchip No', animal.microchipNo)}
@@ -3645,7 +3914,7 @@
                             ${animal.hospitalization && ['Hospitalized','OPD'].includes(animal.location) ? `
                                 <div class="bg-indigo-50 p-3 rounded border border-indigo-100 mt-2">
                                     <div class="flex justify-between items-center mb-2"><p class="font-semibold text-indigo-800">Current Hospitalization / OPD</p>
-                                    <button onclick="window.openEditHospitalizationModal('${animal.id}')" class="text-indigo-600 text-xs font-bold underline">Edit Record</button></div>
+                                    ${canManageCarePlan() ? `<button onclick="window.openEditHospitalizationModal('${animal.id}')" class="text-indigo-600 text-xs font-bold underline">Edit Record</button>` : ''}</div>
                                     ${renderDetail('Hospital', animal.hospitalization.hospitalName)}
                                     ${renderDetail('Admission Date', animal.hospitalization.admissionDate)}
                                     ${renderDetail('Type', animal.hospitalization.type)}
@@ -3688,7 +3957,7 @@
                         <div class="border rounded-lg p-4"><h3 class="font-bold mb-2">Quick care actions</h3>
                             <div class="flex flex-wrap gap-2">
                                 <button class="care-btn bg-blue-600 text-white px-4 rounded" onclick="window.showProfileSection('timeline')">Open timeline</button>
-                                <button class="care-btn bg-green-600 text-white px-4 rounded" onclick="window.openAddActivity('${animal.id}','${todayKey}')">Add activity today</button>
+                                ${canRecordCare() ? `<button class="care-btn bg-green-600 text-white px-4 rounded" onclick="window.openAddActivity('${animal.id}','${todayKey}')">Add activity today</button>` : '<span class="text-sm text-gray-500">Recording care is Carer and above.</span>'}
                                 <button class="care-btn bg-purple-100 px-4 rounded" onclick="window.showProfileSection('careplan')">View care plan</button>
                                 ${canRecordCare() ? `<button class="care-btn bg-amber-100 px-4 rounded" onclick="window.copyYesterdayCare('${animal.id}')">Copy yesterday diet and exercise</button>` : ''}
                             </div>
@@ -3816,7 +4085,7 @@
                         </div>
                         <div class="mt-4">
                             <label class="block font-semibold">Upload Initial Vet Report File (PDF/Image)</label>
-                            <input type="file" name="initialVetNoteFile" class="w-full p-1 border rounded mt-1 text-xs">
+                            <input type="file" name="initialVetNoteFile" accept="image/*,application/pdf,text/plain,.pdf,.txt" class="w-full p-1 border rounded mt-1 text-xs"><p class="text-xs text-gray-500">Image, PDF or text, up to 4 MB.</p>
                             ${isEdit ? '<p class="text-xs text-gray-500 mt-1">Uploading a new file will replace any existing "Initial Vet Report".</p>' : ''}
                         </div>
                     </fieldset>
@@ -3852,7 +4121,7 @@
                             <h4 class="font-semibold mb-2">Upload New Record</h4>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                                 <div><label class="block">Record Name</label><input type="text" id="newRecordName" class="w-full p-2 border rounded mt-1"></div>
-                                <div><label class="block">File</label><input type="file" id="newRecordFile" class="w-full p-1 border rounded mt-1 text-xs"></div>
+                                <div><label class="block">File</label><input type="file" id="newRecordFile" accept="image/*,application/pdf,text/plain,.pdf,.txt" class="w-full p-1 border rounded mt-1 text-xs"><p class="text-xs text-gray-500">Image, PDF or text, up to 4 MB.</p></div>
                             </div>
                         </div>
                     </fieldset>` : ''}
@@ -3888,20 +4157,23 @@
         }
         
         window.addFollowUp = async (animalId) => {
+             if (!requireRole(['Owner','Admin','Vet','Carer'], 'add follow-ups')) return;
              const date = document.getElementById('followUpDate').value;
              const type = document.getElementById('followUpType').value;
              const outcome = document.getElementById('followUpOutcome').value;
              const contact = document.getElementById('followUpContact').value;
              if (!date || !type || !outcome || !contact) { return showAppAlert('Missing Info', 'Please fill all follow-up fields.'); }
-
-             const animalRef = dataDoc("animals", animalId);
-             const animalDoc = await getDoc(animalRef);
-             const animalData = animalDoc.data();
-             const newFollowUp = { date, checkType: type, outcome, contactedBy: contact };
-             const updatedFollowUps = [...(animalData.followUps || []), newFollowUp];
-
-             await updateDoc(animalRef, { followUps: updatedFollowUps });
-             openAddEditAnimalModal(animalId); // Refresh modal
+             try {
+                 const animalRef = dataDoc("animals", animalId);
+                 await runTransaction(db, async (transaction) => {
+                     const snap = await transaction.get(animalRef);
+                     if (!snap.exists()) throw new Error('Animal not found.');
+                     const data = snap.data();
+                     transaction.update(animalRef, { followUps: [...(data.followUps || []), { id: `fu_${Date.now()}_${Math.random().toString(36).slice(2,8)}`, date, checkType: type, outcome, contactedBy: contact, by: userId }] });
+                     auditInTransaction(transaction, 'animal.followup', 'animals', animalId, `Follow-up added for ${data.name || animalId}`);
+                 });
+                 openAddEditAnimalModal(animalId);
+             } catch (e) { handleFirestoreError(e, 'adding follow-up'); }
         };
         
         window.saveAnimal = async (animalId) => {
@@ -3940,6 +4212,11 @@
                 animalData.vaccination.parvoGiven = form.querySelector('[name="vaccination[parvoGiven]"]').checked;
                 animalData.vaccination.dhlGiven = form.querySelector('[name="vaccination[dhlGiven]"]').checked;
 
+                const codeValue = String(animalData.code || '').trim();
+                if (codeValue && animals.some(a => a.id !== animalId && a.status !== 'deleted'
+                    && String(a.code || '').trim().toLowerCase() === codeValue.toLowerCase())) {
+                    throw new Error(`Appointment number ${codeValue} is already used by another animal.`);
+                }
                 let docId = animalId;
                 
                 // 2. Save or Update the main document data
@@ -3955,6 +4232,7 @@
                 // 3. Handle the profile picture upload
                 const pictureFile = form.querySelector('[name="pictureFile"]')?.files?.[0];
                 if (pictureFile) {
+                    if (!validateUploadFile(pictureFile, 'image')) throw new Error('Profile picture must be an image up to 4 MB.');
                     saveBtn.innerHTML = '...Uploading Picture...';
                     const base64 = await fileToBase64(pictureFile);
                     const ext = pictureFile.name.split('.').pop() || 'jpg';
@@ -3973,14 +4251,12 @@
                     const fileUrl = await uploadFile(base64, `animals/${docId}/records/initialVetReport_${Date.now()}_${initialVetNoteFile.name}`, contentType);
 
                     const animalRef = dataDoc("animals", docId);
-                    const animalDoc = await getDoc(animalRef);
-                    const currentAnimalData = animalDoc.data();
-                    
-                    const newRecord = { name: "Initial Vet Report", date: today(), url: fileUrl };
-                    const otherRecords = (currentAnimalData.records || []).filter(r => r.name !== "Initial Vet Report");
-                    const updatedRecords = [newRecord, ...otherRecords];
-                    
-                    await updateDoc(animalRef, { records: updatedRecords });
+                    await runTransaction(db, async (transaction) => {
+                        const snap = await transaction.get(animalRef);
+                        const current = snap.data() || {};
+                        const newRecord = { name: "Initial Vet Report", date: today(), url: fileUrl };
+                        transaction.update(animalRef, { records: [newRecord, ...(current.records || []).filter(r => r.name !== "Initial Vet Report")] });
+                    });
                 }
 
                 // 4. Handle the new record upload
@@ -3996,19 +4272,19 @@
                     const fileUrl = await uploadFile(base64, `animals/${docId}/records/${Date.now()}_${recordFile.name}`, contentType);
 
                     const animalRef = dataDoc("animals", docId);
-                    const animalDoc = await getDoc(animalRef);
-                    const currentAnimalData = animalDoc.data();
-                    
-                    const newRecord = { name: recordName, date: today(), url: fileUrl };
-                    const updatedRecords = [newRecord, ...(currentAnimalData.records || [])];
-                    
-                    await updateDoc(animalRef, { records: updatedRecords });
+                    await runTransaction(db, async (transaction) => {
+                        const snap = await transaction.get(animalRef);
+                        const current = snap.data() || {};
+                        transaction.update(animalRef, { records: [{ name: recordName, date: today(), url: fileUrl }, ...(current.records || [])] });
+                    });
                     await addActivityLog(docId, "Record Added", `Uploaded new record: ${recordName}`);
                 }
                 
                 if (isEdit) {
                     await addActivityLog(docId, "Update", "Animal details updated.");
                 }
+                await writeAudit(isEdit ? 'animal.update' : 'animal.admit', 'animals', docId,
+                    `${isEdit ? 'Animal updated' : 'Animal admitted'}: ${animalData.name || docId}`);
                 
                 closeAppModal();
 
@@ -4023,7 +4299,7 @@
 
         window.confirmDeleteRecord = (animalId, recordUrl, recordName) => {
             modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Confirm Record Deletion</h2>`;
-            modalBody.innerHTML = `<p>Are you sure you want to delete the record "<strong>${esc(recordName)}</strong>"? This is permanent.</p>
+            modalBody.innerHTML = `<p>Remove the record "<strong>${esc(recordName)}</strong>" from this profile? The uploaded file is retained in Storage for audit, only the profile reference is removed.</p>
                 <div class="flex justify-end gap-4 mt-4">
                     <button onclick="window.openAddEditAnimalModal('${animalId}')" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
                     <button onclick="window.deleteAnimalRecord('${animalId}', '${recordUrl}')" class="bg-red-600 text-white px-4 py-2 rounded">Yes, Delete</button>
@@ -4032,28 +4308,23 @@
         };
 
         window.deleteAnimalRecord = async (animalId, recordUrl) => {
+            if (!requireRole(['Owner','Admin','Vet'], 'delete animal records')) return;
             try {
-                if (!userId) throw new Error("Not logged in.");
-                
                 const animalRef = dataDoc("animals", animalId);
-                const animalDoc = await getDoc(animalRef);
-                const animalData = animalDoc.data();
-                
-                if (!animalData || !animalData.records) throw new Error("Animal or records not found.");
-                
-                const recordToDelete = animalData.records.find(r => r.url === recordUrl);
-                const updatedRecords = animalData.records.filter(r => r.url !== recordUrl);
-                
-                await updateDoc(animalRef, { records: updatedRecords });
-                await addActivityLog(animalId, "Record Deleted", `Deleted record: ${recordToDelete ? esc(recordToDelete.name) : 'an unnamed record'}`);
-                
-                // Refresh the edit modal to show the change
+                await runTransaction(db, async (transaction) => {
+                    const snap = await transaction.get(animalRef);
+                    if (!snap.exists()) throw new Error('Animal not found.');
+                    const data = snap.data();
+                    const record = (data.records || []).find(r => r.url === recordUrl);
+                    const log = { date: today(), type: 'Record Deleted', details: `Deleted record reference: ${record?.name || 'unnamed record'}. Storage file retained for audit.`, attachment: null, by: userId, byName: currentMember?.name || '' };
+                    transaction.update(animalRef, {
+                        records: (data.records || []).filter(r => r.url !== recordUrl),
+                        activityLog: [log, ...(data.activityLog || [])],
+                    });
+                    auditInTransaction(transaction, 'animal.record.delete', 'animals', animalId, `Record reference deleted for ${data.name || animalId}, file retained`);
+                });
                 window.openAddEditAnimalModal(animalId);
-
-            } catch (error) {
-                console.error("Error deleting record:", error);
-                handleFirestoreError(error, "deleting animal record");
-            }
+            } catch (error) { console.error("Error deleting record:", error); handleFirestoreError(error, "deleting animal record"); }
         };
 
 
@@ -4068,62 +4339,115 @@
         };
 
         window.deleteAnimal = async (animalId) => {
+            if (!requireRole(['Owner','Admin'], 'archive animal records')) return;
             try {
-                const animalRef = dataDoc("animals", animalId);
-                await updateDoc(animalRef, { status: 'deleted', location: 'Deleted' });
-                await addActivityLog(animalId, "Deleted", "Animal record was deleted/archived.");
+                await updateAnimalWithLog(animalId, { status: 'deleted', location: 'Deleted' },
+                    'Deleted', 'Animal record was archived.');
                 closeAppModal();
-            } catch (error) {
-                console.error("Error deleting animal record:", error);
-                handleFirestoreError(error, "deleting animal");
-            }
+            } catch (error) { console.error("Error deleting animal record:", error); handleFirestoreError(error, "deleting animal"); }
         };
 
-        // Generic item delete
+        // Generic item delete. Stock is archived, never hard deleted, so
+        // care plan links and history stay valid. Other modules delete is
+        // Owner and Admin only, matching rules, and audit logged.
         window.confirmDeleteItem = (moduleId, itemId) => {
-            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Confirm Delete</h2>`;
+            if (!requireRole(['Owner','Admin'], moduleId === 'stock' ? 'archive stock items' : 'delete records')) return;
+            const isStock = moduleId === 'stock';
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">${isStock ? 'Archive Stock Item' : 'Confirm Delete'}</h2>`;
             modalBody.innerHTML = `
-                <p>This will permanently delete this ${moduleId.slice(0,-1)} record.</p>
+                <p>${isStock
+                    ? 'Archive this stock item? It will be hidden from treatment and care plan selection, history and existing links stay. Archiving is blocked while an Active care plan links to it.'
+                    : `This will permanently delete this ${esc(moduleId.slice(0,-1))} record. This is audit logged.`}</p>
                 <div class="flex justify-end gap-2 mt-4">
                     <button onclick="window.closeAppModal()" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
-                    <button onclick="window.deleteItem('${moduleId}','${itemId}')" class="bg-red-600 text-white px-4 py-2 rounded">Delete</button>
+                    <button onclick="window.deleteItem('${moduleId}','${itemId}')" class="bg-red-600 text-white px-4 py-2 rounded">${isStock ? 'Archive Item' : 'Delete'}</button>
                 </div>`;
             modal.classList.add('show');
         };
 
         window.deleteItem = async (moduleId, itemId) => {
+            if (!requireRole(['Owner','Admin'], moduleId === 'stock' ? 'archive stock items' : 'delete records')) return;
             try {
-                await deleteDoc(dataDoc(moduleId, itemId));
-                showAppAlert('Deleted', 'Record removed.');
-            } catch (e) {
-                console.error(e);
-                handleFirestoreError(e, `deleting ${moduleId}`);
-            }
+                if (moduleId === 'stock') {
+                    // Check Active care plan links across animals before archiving.
+                    const rows = await loadCareRows(animals.filter(a => a.status !== 'deleted'), { eventLimit: 1 });
+                    const plans = rows.flatMap(r => r.plans);
+                    const decision = GapFixLogic.stockArchiveDecision(plans, itemId);
+                    if (!decision.allowed) {
+                        return showAppAlert('Cannot Archive Yet',
+                            `${decision.activeLinks} Active care plan item(s) link to this stock item. Pause, complete or relink those plans first, then archive.`);
+                    }
+                    await updateDoc(dataDoc('stock', itemId),
+                        { archived: true, archivedAt: serverTimestamp(), archivedBy: userId });
+                    await writeAudit('stock.archive', 'stock', itemId, 'Stock item archived');
+                    showAppAlert('Archived', 'Stock item archived. History and links remain.');
+                } else {
+                    await deleteDoc(dataDoc(moduleId, itemId));
+                    await writeAudit('record.delete', moduleId, itemId, `Record deleted from ${moduleId}`);
+                    showAppAlert('Deleted', 'Record removed.');
+                }
+            } catch (e) { console.error(e); handleFirestoreError(e, `deleting ${moduleId}`); }
+        };
+
+        window.restoreStockItem = async (itemId) => {
+            if (!requireRole(['Owner','Admin'], 'restore stock items')) return;
+            try {
+                await updateDoc(dataDoc('stock', itemId), { archived: false, restoredAt: serverTimestamp(), restoredBy: userId });
+                await writeAudit('stock.restore', 'stock', itemId, 'Stock item restored');
+                closeAppModal();
+            } catch (e) { handleFirestoreError(e, 'restoring stock item'); }
         };
 
         const modules = {};
+        const MODULE_SEARCH_FIELDS = {
+            stock: ['name','supplier','batch','unit','expiry'], hr: ['name','role','contact','status'],
+            vehicles: ['name','registrationNumber','status','model'], donations: ['donor','type','details','date'],
+            costs: ['category','item','details','date'], programs: ['programType','date','areaName','location','facilitator'],
+            outbreaks: ['disease','status','details','date'],
+        };
+        window.setModuleSearch = (moduleId, value) => {
+            const config = modules[moduleId]; if (!config) return;
+            config.searchTerm = value;
+            const results = document.getElementById(`${moduleId}-results`);
+            const count = document.getElementById(`${moduleId}-search-count`);
+            const filtered = config.filteredData();
+            if (results) results.innerHTML = config.render(filtered);
+            if (count) count.textContent = `Showing ${filtered.length} of ${config.data.length}`;
+        };
         function createModule(config) {
             config.data = [];
+            config.searchTerm = '';
+            config.filteredData = () => (config.data || []).filter(item =>
+                GapFixLogic.moduleSearchMatch(item, config.searchTerm, MODULE_SEARCH_FIELDS[config.id]));
             modules[config.id] = config;
             const container = document.getElementById(config.id);
             if(!userId) return;
             const collectionPath = dataCollectionPath(config.id);
-            
+
             config.display = () => {
                 if(!container) return;
-                 let extraButtons = '';
-                if (config.id === 'vehicles') {
+                let extraButtons = '';
+                if (config.id === 'vehicles' && hasRole(['Owner','Admin','Vet','Carer'])) {
                     extraButtons = `<button onclick="window.openAddVehicleActivityModal()" class="bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg">Add Activity</button>`;
                 }
+                const canEdit = canEditModule(config.id);
+                const filtered = config.filteredData();
                 container.innerHTML = `
                     <div class="flex justify-between items-center mb-4 flex-wrap gap-2">
                         <h2 class="text-2xl font-bold text-gray-800">${esc(config.title)}</h2>
                         <div class="flex gap-2">
                             ${extraButtons}
-                            <button onclick="window.openAddEditModal('${config.id}')" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Add ${esc(config.itemName)}</button>
+                            ${canEdit ? `<button onclick="window.openAddEditModal('${config.id}')" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Add ${esc(config.itemName)}</button>`
+                                : `<span class="text-sm text-gray-500">Read only for your role (${esc(currentRole || '')}).</span>`}
                         </div>
                     </div>
-                    <div class="overflow-x-auto">${config.render(config.data)}</div>
+                    <div class="flex flex-wrap items-center gap-3 mb-4">
+                        <input type="text" value="${esc(config.searchTerm)}" placeholder="Search ${esc(config.title.toLowerCase())}..."
+                            class="p-3 border rounded-lg flex-grow min-w-[200px]"
+                            oninput="window.setModuleSearch('${config.id}', this.value)">
+                        <span id="${config.id}-search-count" class="text-sm text-gray-500">Showing ${filtered.length} of ${config.data.length}</span>
+                    </div>
+                    <div id="${config.id}-results" class="overflow-x-auto">${config.render(filtered)}</div>
                 `;
             };
 
@@ -4134,7 +4458,6 @@
             }
             const unsubscribe = onSnapshot(collection(db, collectionPath), (snapshot) => {
                 const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                
                 if (config.id === 'stock') { stock = data; window.stock = data; updateNavCounts(); }
                 else if (config.id === 'hr') { workers = data; window.workers = data; updateNavCounts(); }
                 else if (config.id === 'vehicles') { vehicles = data; window.vehicles = data; updateNavCounts(); }
@@ -4142,10 +4465,12 @@
                 else if (config.id === 'costs') { monthlyCosts = data; window.monthlyCosts = data; }
                 else if (config.id === 'programs') { monthlyPrograms = data; window.monthlyPrograms = data; }
                 else if (config.id === 'outbreaks') { outbreaks = data; window.outbreaks = data; renderOutbreakTicker(); }
-                
                 config.data = data;
                 if (document.getElementById(config.id)?.classList.contains('active')) {
-                   config.display();
+                    // Refresh results only, so search typing keeps focus.
+                    const results = document.getElementById(`${config.id}-results`);
+                    if (results) window.setModuleSearch(config.id, config.searchTerm);
+                    else config.display();
                 }
             }, (error) => handleFirestoreError(error, config.id));
             unsubscribeListeners.push(unsubscribe);
@@ -4157,6 +4482,9 @@
             if (!config) return;
             const item = itemId ? config.data.find(i => i.id === itemId) : {};
             const isEdit = itemId !== null;
+            const canEdit = canEditModule(moduleId);
+            const canStockAction = moduleId === 'stock' && isEdit && hasRole(['Owner','Admin','Vet','Carer']);
+            if (!canEdit && !canStockAction) return showAppAlert('Read Only', `Your role (${currentRole || ''}) cannot edit this section.`);
             
             let actionPanelHtml = '';
             if (moduleId === 'stock' && isEdit) {
@@ -4182,20 +4510,22 @@
                             </div>
                         </div>
                          <div class="flex justify-between mt-4">
-                            <button type="button" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700" onclick="window.confirmDeleteItem('stock','${itemId}')">Delete Item</button>
-                            <button type="button" id="performStockActionBtn" class="bg-purple-500 text-white px-4 py-2 rounded hover:bg-purple-600">Perform Action</button>
+                            ${hasRole(['Owner','Admin']) ? (item.archived
+                                ? `<button type="button" class="bg-green-600 text-white px-4 py-2 rounded" onclick="window.restoreStockItem('${itemId}')">Restore Item</button>`
+                                : `<button type="button" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700" onclick="window.confirmDeleteItem('stock','${itemId}')">Archive Item</button>`) : '<span></span>'}
+                            ${canStockAction && !item.archived ? '<button type="button" id="performStockActionBtn" class="bg-purple-500 text-white px-4 py-2 rounded hover:bg-purple-600">Perform Action</button>' : '<span class="text-sm text-gray-500">Archived items cannot be used.</span>'}
                         </div>
                     </div>
                 `;
             }
 
-            const deleteInline = isEdit && moduleId !== 'stock' ? `<button type="button" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700" onclick="window.confirmDeleteItem('${moduleId}','${itemId}')">Delete</button>` : '';
+            const deleteInline = isEdit && moduleId !== 'stock' && hasRole(['Owner','Admin']) ? `<button type="button" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700" onclick="window.confirmDeleteItem('${moduleId}','${itemId}')">Delete</button>` : '';
 
             modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">${isEdit ? 'Edit / Action' : 'Add'} ${esc(config.itemName)}</h2>`;
             modalBody.innerHTML = `<form id="${config.id}Form" class="space-y-4 text-sm">${config.formFields(item)}
                 <div class="md:col-span-2 flex justify-between pt-4">
                     <div>${deleteInline}</div>
-                    <button type="button" onclick="window.saveItem('${config.id}', '${itemId || ''}')" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600">Save Details</button>
+                    ${canEdit ? `<button type="button" onclick="window.saveItem('${config.id}', '${itemId || ''}')" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600">Save Details</button>` : '<span class="text-sm text-gray-500">Details are read only for your role. Stock quantity action below is allowed.</span>'}
                 </div>
                  ${actionPanelHtml}
             </form>`;
@@ -4252,20 +4582,16 @@
                     }
                  }
             }
+            if (!canEdit) {
+                modalBody.querySelectorAll(`#${config.id}Form input, #${config.id}Form select, #${config.id}Form textarea`).forEach(el => {
+                    if (!['stockActionType','stockActionQuantity','stockActionReason'].includes(el.id)) el.disabled = true;
+                });
+            }
             modal.classList.add('show');
         };
 
         window.saveItem = async (moduleId, itemId) => {
-            const moduleRoles = {
-                donations: ['Owner','Admin','Finance'],
-                costs: ['Owner','Admin','Finance'],
-                hr: ['Owner','Admin'],
-                stock: ['Owner','Admin'],
-                programs: ['Owner','Admin','Vet'],
-                vehicles: ['Owner','Admin'],
-                outbreaks: ['Owner','Admin','Vet'],
-            };
-            if (!requireRole(moduleRoles[moduleId] || ['Owner','Admin'], 'edit this section')) return;
+            if (!canEditModule(moduleId)) return showAppAlert('Read Only', `Your role (${currentRole || ''}) cannot edit this section.`);
              if (!userId) return showAppAlert('Error', 'You must be logged in to save data.');
             const config = modules[moduleId];
             if (!config) return;
@@ -4285,14 +4611,16 @@
             const collectionPath = dataCollectionPath(moduleId);
 
             try {
+                let savedId = itemId;
                 if (itemId) {
                     await updateDoc(doc(db, collectionPath, itemId), formData);
                 } else {
-                    if(moduleId === 'vehicles') {
-                        formData.activityLog = [];
-                    }
-                    await addDoc(collection(db, collectionPath), formData);
+                    if(moduleId === 'vehicles') formData.activityLog = [];
+                    const ref = await addDoc(collection(db, collectionPath), formData);
+                    savedId = ref.id;
                 }
+                await writeAudit(itemId ? 'record.update' : 'record.create', moduleId, savedId,
+                    `${itemId ? 'Updated' : 'Created'} ${moduleId} record${formData.name ? ': ' + formData.name : ''}`);
                 closeAppModal();
             } catch (e) {
                 console.error("Error saving document: ", e);
@@ -4307,15 +4635,20 @@
             const totalCosts = monthlyCosts.reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
             const profitLoss = totalDonations - totalCosts;
 
-            container.innerHTML = `
-                <div class="space-y-6">
+            const financeHtml = canViewFinance() ? `
                     <div class="bg-white rounded-lg shadow-md p-6"><h3 class="text-xl font-bold mb-4">Financial Overview</h3>
                         <div class="space-y-2">
                             <div class="flex justify-between items-center bg-green-100 text-green-800 p-3 rounded-lg"><span class="font-semibold">Total Donations</span><span class="text-lg font-bold">Rs. ${totalDonations.toFixed(2)}</span></div>
                             <div class="flex justify-between items-center bg-red-100 text-red-800 p-3 rounded-lg"><span class="font-semibold">Total Costs</span><span class="text-lg font-bold">Rs. ${totalCosts.toFixed(2)}</span></div>
                             <div class="flex justify-between items-center ${profitLoss >= 0 ? 'bg-green-200 text-green-900' : 'bg-red-200 text-red-900'} p-3 rounded-lg font-bold text-xl"><span>Net Financial Status</span><span>Rs. ${profitLoss.toFixed(2)}</span></div>
                         </div>
-                    </div>
+                    </div>` : `
+                    <div class="bg-white rounded-lg shadow-md p-6"><h3 class="text-xl font-bold mb-4">Financial Overview</h3>
+                        <p class="text-gray-600">Finance figures are not available for your role (${esc(currentRole || '')}). They are hidden, not zero. Ask Owner, Admin or Finance for donation and cost reports.</p>
+                    </div>`;
+            container.innerHTML = `
+                <div class="space-y-6">
+                    ${financeHtml}
                     <div class="bg-white rounded-lg shadow-md p-6"><h3 class="text-xl font-bold mb-4">Custom Report Generation</h3>
                         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
                             <div><label class="block text-sm font-medium text-gray-700">Report Type</label><select id="report-data-select" class="mt-1 block w-full py-2 px-3 border border-gray-300 bg-white rounded-md shadow-sm"></select></div>
@@ -4324,21 +4657,27 @@
                             <div class="flex gap-2">
                                 <button onclick="window.generateReport('pdf')" class="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg">PDF</button>
                                 <button onclick="window.generateReport('xlsx')" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg">XLSX</button>
+                                <button onclick="window.generateReport('csv')" class="w-full bg-gray-700 hover:bg-gray-800 text-white font-bold py-2 px-4 rounded-lg">CSV</button>
                             </div>
                         </div>
                     </div>
                 </div>`;
             const dataSelect = document.getElementById('report-data-select');
             dataSelect.innerHTML = '';
-            ['Animal Master List', 'Rehomed Animals', 'Donations', 'Costs', 'Stock Consumed', 'Stock Disposed', 'Vehicle Fuel & Mileage', 'Performance Summary'].forEach(name => dataSelect.innerHTML += `<option value="${name}">${name}</option>`);
+            GapFixLogic.reportTypesForRole(isLegacyMode() ? 'Owner' : currentRole)
+                .forEach(name => dataSelect.innerHTML += `<option value="${name}">${name}</option>`);
         }
         
         window.generateReport = (format) => {
+            if (!hasRole(['Owner','Admin','Vet','Viewer','Finance'])) return showAppAlert('Access Restricted', 'Reporting is not available for your role.');
             const reportType = document.getElementById('report-data-select').value;
+            if (['Donations','Costs'].includes(reportType) && !canViewFinance()) {
+                return showAppAlert('Access Restricted', 'Finance reports are Owner, Admin and Finance only. Figures are hidden, not zero.');
+            }
             const startDate = document.getElementById('report-start-date').value;
             const endDate = document.getElementById('report-end-date').value || today();
-
-            if (!startDate) {
+            const dateOptional = ['Vehicle Fuel & Mileage','Animal Master List'].includes(reportType);
+            if (!startDate && !dateOptional) {
                 return showAppAlert('Invalid Date', 'Please select a Start Date for the report.');
             }
 
@@ -4356,8 +4695,13 @@
                     break;
                 case 'Rehomed Animals':
                     data = animals.filter(a => a.status !== 'deleted' && a.dischargePlan && (a.dischargePlan.destination === 'Rehomed' || a.dischargePlan.destination === 'Client') && (!startDate || toKey(a.dischargePlan.dischargeDate) >= startDate) && (!endDate || toKey(a.dischargePlan.dischargeDate) <= endDate));
-                    headers = [['Discharge Date', 'Name', 'Appointment No', 'Destination', 'Owner Name', 'Owner Contact', 'Owner Address', 'Owner ID']];
-                    rows = data.map(a => [a.dischargePlan?.dischargeDate || '', a.name, a.code, a.dischargePlan?.destination || '', a.dischargePlan?.ownerName || '', a.dischargePlan?.contactNumber || '', a.dischargePlan?.address || '', a.dischargePlan?.idNumber || '']);
+                    const sensitive = hasRole(['Owner','Admin']);
+                    headers = [sensitive
+                        ? ['Discharge Date', 'Name', 'Appointment No', 'Destination', 'Owner Name', 'Owner Contact', 'Owner Address', 'Owner ID']
+                        : ['Discharge Date', 'Name', 'Appointment No', 'Destination']];
+                    rows = data.map(a => sensitive
+                        ? [a.dischargePlan?.dischargeDate || '', a.name, a.code, a.dischargePlan?.destination || '', a.dischargePlan?.ownerName || '', a.dischargePlan?.contactNumber || '', a.dischargePlan?.address || '', a.dischargePlan?.idNumber || '']
+                        : [a.dischargePlan?.dischargeDate || '', a.name, a.code, a.dischargePlan?.destination || '']);
                     break;
                 case 'Donations':
                     data = donations.filter(dateFilter);
@@ -4427,9 +4771,11 @@
                         ['Death Count', deathCount],
                         ['Rehomed Count', rehomedCount],
                         ['Hospitalized / OPD Count', hospitalizedCount],
-                        ['Total Donations (LKR)', totalDonationsSummary.toFixed(2)],
-                        ['Total Costs (LKR)', totalCostsSummary.toFixed(2)],
-                        ['Net Financial Status (LKR)', (totalDonationsSummary - totalCostsSummary).toFixed(2)]
+                        ...(canViewFinance() ? [
+                            ['Total Donations (LKR)', totalDonationsSummary.toFixed(2)],
+                            ['Total Costs (LKR)', totalCostsSummary.toFixed(2)],
+                            ['Net Financial Status (LKR)', (totalDonationsSummary - totalCostsSummary).toFixed(2)],
+                        ] : [['Finance', 'Not available for your role']]),
                     ];
                     break;
                 default:
@@ -4455,9 +4801,16 @@
             } else if (format === 'xlsx') {
                 const ws = utils.aoa_to_sheet([headers[0], ...rows]);
                 const wb = utils.book_new();
-                utils.book_append_sheet(wb, ws, reportType);
+                utils.book_append_sheet(wb, ws, reportType.slice(0, 31));
                 writeFileXLSX(wb, `${reportType.replace(/\s/g, '_')}_Report.xlsx`);
+            } else if (format === 'csv') {
+                const csvRows = [headers[0], ...rows].map(row => row.map(cell => {
+                    const text = String(cell ?? '');
+                    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+                }).join(',')).join('\n');
+                downloadTextFile(`${reportType.replace(/\s/g, '_')}_Report.csv`, csvRows);
             }
+            writeAudit('report.generate', 'reporting', reportType, `Report generated: ${reportType}, ${format}`);
         };
 
         function displayDataTab() {
@@ -4477,6 +4830,7 @@
                     </div>
                     <div class="bg-white rounded-lg shadow-md p-6">
                         <h3 class="text-xl font-bold mb-4">Backup & Data Management</h3>
+                        <p class="text-sm text-gray-600 mb-4">Export includes animals, care plans, care events, records, stock, donations, costs, programs, vehicles, outbreaks, HR, templates, handover notes, settings, members and invites. Storage photo and record files are not included, links only. This spreadsheet is not a substitute for Firebase backup.</p>
                         <div class="flex flex-wrap gap-4">
                             <button onclick="window.exportData()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Export All Data (.xlsx)</button>
                             <button onclick="window.openCareExport()" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg">Care Events and Plans Export</button>
@@ -4488,9 +4842,10 @@
         }
         
         window.uploadLogo = async (event) => {
+            if (!requireRole(['Owner','Admin'], 'change the app logo')) return;
             const file = event.target.files[0];
             if (!file) return;
-            if (!validateFileSize(file, 2)) { return; }
+            if (!validateUploadFile(file, 'logo')) { return; }
             
             loadingOverlay.style.display = 'flex';
             try {
@@ -4501,6 +4856,7 @@
                 if (url) {
                     const settingsRef = dataDoc("settings", "app");
                     await setDoc(settingsRef, { logoUrl: url }, { merge: true });
+                    await writeAudit('settings.logo', 'settings', 'app', 'App logo updated');
                     showAppAlert('Success', 'Logo updated successfully. It will be visible on next refresh.');
                     document.getElementById('logoPreview').src = url;
                 }
@@ -4514,62 +4870,154 @@
 
         window.exportData = async () => {
              if (!requireRole(['Owner','Admin'], 'export all data')) return;
-             const workbook = utils.book_new();
-             const collectionsDataMap = {
-                 'animals': animals, 'stock': stock, 'hr': workers, 'vehicles': vehicles, 
-                 'donations': donations, 'costs': monthlyCosts, 'programs': monthlyPrograms, 
-                 'outbreaks': outbreaks, 'stockHistory': stockHistory
-             };
-
-             for (const [name, dataArray] of Object.entries(collectionsDataMap)) {
-                 if (Array.isArray(dataArray) && dataArray.length > 0) {
-                     const flattened = dataArray.map(d => {
-                         const out = {};
-                         Object.keys(d).forEach(k => {
-                             const v = d[k];
-                             out[k] = (typeof v === 'object' && v !== null) ? JSON.stringify(v) : v;
-                         });
-                         return out;
-                     });
-                     const ws = utils.json_to_sheet(flattened);
-                     utils.book_append_sheet(workbook, ws, name);
+             try {
+                 loadingOverlay.style.display = 'flex';
+                 const fetchAll = async (name) => {
+                     const snap = await getDocs(dataCollection(name));
+                     return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                 };
+                 const [animalsAll, stockAll, hrAll, vehiclesAll, donationsAll, costsAll,
+                        programsAll, outbreaksAll, historyAll, templatesAll, handoverAll, adjustmentsAll, settingsAll] =
+                     await Promise.all(['animals','stock','hr','vehicles','donations','costs',
+                        'programs','outbreaks','stockHistory','careTemplates','handoverNotes','stockAdjustments','settings'].map(fetchAll));
+                 let membersAll = [], invitesAll = [];
+                 if (!isLegacyMode()) {
+                     const [mSnap, iSnap] = await Promise.all([
+                         getDocs(collection(db, 'organisations', ORG_ID, 'members')),
+                         getDocs(collection(db, 'organisations', ORG_ID, 'invites'))]);
+                     membersAll = mSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+                     invitesAll = iSnap.docs.map(d => ({ id: d.id, ...d.data() }));
                  }
-             }
-             writeFileXLSX(workbook, `BawBaw_Data_Backup_${today()}.xlsx`);
+                 const careRows = await loadCareRows(animalsAll, { eventLimit: 5000, force: true });
+                 const carePlanItems = [], careEvents = [], records = [];
+                 careRows.forEach(row => {
+                     row.plans.forEach(plan => carePlanItems.push({ ...plan, animalId: row.animal.id }));
+                     row.events.forEach(event => careEvents.push({ ...event, animalId: row.animal.id }));
+                 });
+                 animalsAll.forEach(animal => (animal.records || []).forEach((record, i) =>
+                     records.push({ id: `${animal.id}_record_${i}`, animalId: animal.id, ...record })));
+                 const sheets = {
+                     animals: animalsAll, carePlanItems, careEvents, records, stock: stockAll,
+                     stockHistory: historyAll, donations: donationsAll, costs: costsAll,
+                     programs: programsAll, vehicles: vehiclesAll, outbreaks: outbreaksAll,
+                     hr: hrAll, careTemplates: templatesAll, handoverNotes: handoverAll, stockAdjustments: adjustmentsAll,
+                     settings: settingsAll, members: membersAll, invites: invitesAll,
+                 };
+                 const workbook = utils.book_new();
+                 const counts = {};
+                 for (const name of GapFixLogic.EXPORT_SHEETS) {
+                     if (name === 'README') continue;
+                     const rows = sheets[name] || [];
+                     counts[name] = rows.length;
+                     const flat = rows.length ? rows.map(GapFixLogic.flattenRow) : [{ note: `No ${name} records at export time` }];
+                     utils.book_append_sheet(workbook, utils.json_to_sheet(flat), name.slice(0, 31));
+                 }
+                 const readme = [
+                     { item: 'Exported at', detail: new Date().toISOString() },
+                     { item: 'Scope', detail: 'All listed sheets, including empty collections as note rows' },
+                     { item: 'Storage files', detail: 'NOT included. Photo and record links only. Keep Firebase Storage backup separately.' },
+                     { item: 'Members and invites', detail: 'Export only. Import skips them, use Team and Invites.' },
+                     { item: 'Import', detail: 'Import shows a preview with create, update, error and skipped counts before any write.' },
+                     ...Object.entries(counts).map(([item, detail]) => ({ item: `Count ${item}`, detail })),
+                 ];
+                 utils.book_append_sheet(workbook, utils.json_to_sheet(readme), 'README');
+                 writeFileXLSX(workbook, `BawBaw_Data_Backup_${today()}.xlsx`);
+                 await writeAudit('data.export', 'data', 'all', `Full export, ${Object.values(counts).reduce((a,b)=>a+b,0)} records, Storage files not included`);
+                 showAppAlert('Export Ready', 'Full spreadsheet exported. Storage photo and record files are not included, links only.');
+             } catch (error) { console.error(error); handleFirestoreError(error, 'exporting data'); }
+             finally { loadingOverlay.style.display = 'none'; }
          };
- 
+
+         // Import with preview and validation. Nothing is written until
+         // the Owner or Admin confirms the summary. Writes are batched
+         // in chunks of 400 and audit logged.
+         let pendingImportPlan = null;
          window.importData = async (event) => {
              if (!requireRole(['Owner','Admin'], 'import data')) return;
              const file = event.target.files[0]; if (!file) return;
-             const reader = new FileReader();
-             reader.onload = async (e) => {
-                 const workbook = read(new Uint8Array(e.target.result), { type: 'array' });
-                 const batch = writeBatch(db);
+             event.target.value = '';
+             try {
+                 const buffer = await file.arrayBuffer();
+                 const workbook = read(new Uint8Array(buffer), { type: 'array' });
+                 const sheets = {};
                  for (const sheetName of workbook.SheetNames) {
-                     if (!['animals','stock','hr','vehicles','donations','costs','programs','outbreaks','stockHistory'].includes(sheetName)) continue;
-                     const collectionPath = dataCollectionPath(sheetName);
-                     const jsonData = utils.sheet_to_json(workbook.Sheets[sheetName]);
-                     for (const item of jsonData) {
-                         const sanitized = {};
-                         for (const key in item) {
-                             try { sanitized[key] = JSON.parse(item[key]); } catch { sanitized[key] = item[key]; }
-                         }
-                         const id = sanitized.id || undefined;
-                         const docRef = id ? doc(collection(db, collectionPath), id)
-                                           : doc(collection(db, collectionPath));
-                         batch.set(docRef, sanitized, { merge: true });
+                     sheets[sheetName] = utils.sheet_to_json(workbook.Sheets[sheetName]);
+                 }
+                 const existingIds = {};
+                 for (const name of GapFixLogic.IMPORT_SHEETS) {
+                     if (['carePlanItems','careEvents','records'].includes(name)) { existingIds[name] = []; continue; }
+                     const snap = await getDocs(dataCollection(name));
+                     existingIds[name] = snap.docs.map(d => d.id);
+                 }
+                 // Care subcollection existing ids per animal, for update counts.
+                 const animalIds = [...new Set(['carePlanItems','careEvents','records']
+                     .flatMap(name => (sheets[name] || []).map(r => r.animalId).filter(Boolean)))];
+                 for (const animalId of animalIds.slice(0, 500)) {
+                     for (const sub of ['carePlanItems','careEvents']) {
+                         const snap = await getDocs(collection(dataDoc('animals', animalId), sub));
+                         existingIds[sub].push(...snap.docs.map(d => d.id));
                      }
                  }
-                 await batch.commit();
-                 showAppAlert("Success", "Data import complete!");
-             };
-             reader.readAsArrayBuffer(file);
+                 const plan = GapFixLogic.importPlan(sheets, existingIds);
+                 pendingImportPlan = plan;
+                 const summaryLines = Object.entries(plan.summary)
+                     .map(([sheet, c]) => `<tr class="border-b"><td class="py-1 px-2">${esc(sheet)}</td><td class="py-1 px-2">${c.create}</td><td class="py-1 px-2">${c.update}</td></tr>`).join('')
+                     || '<tr><td class="py-1 px-2" colspan="3">No importable rows.</td></tr>';
+                 modalHeader.innerHTML = '<h2 class="text-2xl font-bold">Import Preview, Nothing Written Yet</h2>';
+                 modalBody.innerHTML = `
+                     <p class="mb-3">Create <strong>${plan.totalCreate}</strong>, update existing <strong>${plan.totalUpdate}</strong>,
+                     errors <strong>${plan.errors.length}</strong> (those rows are skipped), skipped sheets <strong>${plan.skipped.length}</strong>.
+                     Updates merge into existing records with the same id. Members and invites are never imported.</p>
+                     <table class="min-w-full text-sm mb-3"><thead><tr class="bg-gray-100"><th class="text-left py-1 px-2">Sheet</th><th class="text-left py-1 px-2">Create</th><th class="text-left py-1 px-2">Update</th></tr></thead>
+                     <tbody>${summaryLines}</tbody></table>
+                     ${plan.errors.length ? `<div class="bg-red-50 border border-red-200 rounded p-3 mb-3 max-h-40 overflow-y-auto text-sm"><strong>Row errors, skipped:</strong><ul>${plan.errors.slice(0,50).map(e => `<li>${esc(e.sheet)} row ${e.row}: ${esc(e.reason)}</li>`).join('')}</ul></div>` : ''}
+                     ${plan.skipped.length ? `<div class="bg-yellow-50 border border-yellow-200 rounded p-3 mb-3 text-sm"><strong>Skipped sheets:</strong><ul>${plan.skipped.map(x => `<li>${esc(x.sheet)}: ${esc(x.reason)}</li>`).join('')}</ul></div>` : ''}
+                     <div class="flex justify-end gap-2">
+                         <button class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.closeAppModal()">Cancel, write nothing</button>
+                         <button class="bg-green-600 text-white px-4 py-2 rounded" ${plan.operations.length ? '' : 'disabled'} onclick="window.confirmImportData()">Confirm Import</button>
+                     </div>`;
+                 modal.classList.add('show');
+             } catch (error) { console.error(error); showAppAlert('Import Preview Failed', error.message || 'Could not read that file.'); }
+         };
+
+         window.confirmImportData = async () => {
+             if (!requireRole(['Owner','Admin'], 'import data')) return;
+             const plan = pendingImportPlan;
+             if (!plan || !plan.operations.length) return showAppAlert('Nothing To Import', 'No valid rows in the preview.');
+             if (!confirm(`Import ${plan.totalCreate} new and update ${plan.totalUpdate} existing records? This cannot be undone from the app.`)) return;
+             try {
+                 loadingOverlay.style.display = 'flex';
+                 let batch = writeBatch(db), pending = 0, written = 0;
+                 const flush = async () => { if (pending) { await batch.commit(); batch = writeBatch(db); pending = 0; } };
+                 for (const op of plan.operations) {
+                     const { id, ...data } = op.data;
+                     let ref;
+                     if (['carePlanItems','careEvents'].includes(op.sheet)) {
+                         ref = id ? doc(collection(dataDoc('animals', data.animalId), op.sheet), id)
+                                  : doc(collection(dataDoc('animals', data.animalId), op.sheet));
+                     } else if (op.sheet === 'records') {
+                         continue; // embedded records are restored through animals sheet, listed for reference
+                     } else {
+                         ref = id ? dataDoc(op.sheet, id) : doc(dataCollection(op.sheet));
+                     }
+                     batch.set(ref, data, { merge: true });
+                     pending += 1; written += 1;
+                     if (pending >= 400) await flush();
+                 }
+                 await flush();
+                 pendingImportPlan = null;
+                 careDataCache.clear();
+                 await writeAudit('data.import', 'data', 'all',
+                     `Import confirmed, ${plan.totalCreate} create, ${plan.totalUpdate} update, ${plan.errors.length} row errors skipped`);
+                 showAppAlert('Import Complete', `${written} records written. ${plan.errors.length} error rows were skipped, see preview details before import.`);
+             } catch (error) { console.error(error); handleFirestoreError(error, 'importing data'); }
+             finally { loadingOverlay.style.display = 'none'; }
          };
          
         function updateNavCounts() {
             const animalCount = animals.filter(a => a.status !== 'deleted').length;
             document.getElementById('animal-count').textContent = animalCount;
-            document.getElementById('stock-count').textContent = stock.length;
+            document.getElementById('stock-count').textContent = stock.filter(item => !item.archived).length;
             document.getElementById('hr-count').textContent = workers.length;
             const vehicleCount = vehicles.filter(v => v.type === 'Vehicle').length;
             const machineCount = vehicles.filter(v => v.type === 'Machine').length;
@@ -4622,9 +5070,9 @@
             unsubscribeListeners.push(settingsUnsubscribe);
 
             const moduleConfigs = [
-                 { id: 'stock', title: 'Stock Management', itemName: 'Item', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Item', 'Supplier', 'Expiry', 'Quantity', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(item => `<tr class="border-b"><td class="py-2 px-3"><button class="text-blue-600 hover:underline" onclick="window.openStockHistoryModal('${item.id}')">${esc(item.name)}</button></td><td class="py-2 px-3">${esc(item.supplier)}</td><td class="py-2 px-3">${esc(item.expiry)}</td><td class="py-2 px-3 ${(Number(item.quantity)||0) < LOW_STOCK_THRESHOLD ? 'low-stock' : ''}">${esc(item.quantity)} ${esc(item.unit)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('stock', '${item.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit / Action</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div><label class="block">Item Name</label><input name="name" class="w-full p-2 border rounded" value="${item.name || ''}"></div>`, `<div><label class="block">Supplier</label><input name="supplier" class="w-full p-2 border rounded" value="${item.supplier || ''}"></div>`, `<div><label class="block">Batch</label><input name="batch" class="w-full p-2 border rounded" value="${item.batch || ''}"></div>`, `<div><label class="block">Expiry</label><input name="expiry" type="date" class="w-full p-2 border rounded" value="${item.expiry || ''}"></div>`, `<div><label class="block">Cost</label><input name="cost" type="number" class="w-full p-2 border rounded" value="${item.cost || ''}"></div>`, `<div><label class="block">Quantity</label><input name="quantity" type="number" class="w-full p-2 border rounded" value="${item.quantity || ''}"></div>`, `<div><label class="block">Unit</label><input name="unit" class="w-full p-2 border rounded" value="${item.unit || ''}"></div>`].join('') },
-                 { id: 'hr', title: 'Worker Details', itemName: 'Worker', render: (data) => `<table class="min-w-full bg-white"><thead class="bg-gray-200"><tr>${['Name', 'Role', 'Status', 'Contact', 'Actions'].map(h => `<th class="py-2 px-4 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(w => `<tr class="border-b"><td class="py-2 px-4">${esc(w.name)}</td><td class="py-2 px-4">${esc(w.role)}</td><td class="py-2 px-4"><span class="px-2 py-1 text-xs rounded-full ${getStatusColor(w.status)}">${esc(w.status)}</span></td><td class="py-2 px-4">${esc(w.contact)}</td><td class="py-2 px-4"><button onclick="window.openAddEditModal('hr', '${w.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded text-xs hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="font-semibold">Name</label><input name="name" class="w-full p-2 border rounded mt-1" value="${item.name || ''}"></div>`, `<div><label class="font-semibold">Role</label><input name="role" class="w-full p-2 border rounded mt-1" value="${item.role || ''}"></div>`, `<div><label class="font-semibold">Contact No.</label><input name="contact" class="w-full p-2 border rounded mt-1" value="${item.contact || ''}"></div>`, `<div><label class="font-semibold">Emergency Contact</label><input name="emergencyContact" class="w-full p-2 border rounded mt-1" value="${item.emergencyContact || ''}"></div>`, `<div class="md:col-span-2"><label class="font-semibold">Address</label><input name="address" class="w-full p-2 border rounded mt-1" value="${item.address || ''}"></div>`, `<div><label class="font-semibold">ID Number</label><input name="idNumber" class="w-full p-2 border rounded mt-1" value="${item.idNumber || ''}"></div>`, `<div><label class="font-semibold">Date Joined</label><input name="joinDate" type="date" class="w-full p-2 border rounded mt-1" value="${item.joinDate || today()}"></div>`, `<div><label class="font-semibold">Leave Days</label><input name="leaveDays" type="number" class="w-full p-2 border rounded mt-1" value="${item.leaveDays || 0}"></div>`, `<div><label class="font-semibold">Status</label><select name="status" class="w-full p-2 border rounded mt-1"><option ${item.status === 'Active' ? 'selected' : ''}>Active</option><option ${item.status === 'On Leave' ? 'selected' : ''}>On Leave</option></select></div></div>`].join('') },
-                 { id: 'vehicles', title: 'Vehicle & Machine Details', itemName: 'Asset', render: (data) => `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${(data||[]).map(v => `<div class="bg-white rounded-lg shadow-md p-4 flex flex-col justify-between"><div><div class="flex justify-between items-start"><h3 class="text-xl font-bold text-gray-800">${esc(v.name)} <span class="text-sm font-normal text-gray-500">(${esc(v.registrationNumber)})</span></h3><button onclick="window.openAddEditModal('vehicles', '${v.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded text-xs hover:bg-yellow-600">Edit</button></div><div class="text-sm space-y-2 mt-2"><p><strong>Status:</strong> <span class="px-2 py-1 text-xs rounded-full ${getStatusColor(v.status)}">${esc(v.status)}</span></p><p><strong>Mileage:</strong> ${esc(v.mileage || 0)} km</p><p><strong>Fuel Cost:</strong> Rs. ${esc(v.totalFuelCost || 0)}</p><div class="border-t pt-2 mt-2 space-y-1"><p class="flex justify-between items-center"><span class="font-semibold">License:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.revenueLicenseNextDate)}">${v.revenueLicenseNextDate || 'N/A'}</span></p><p class="flex justify-between items-center"><span class="font-semibold">Eco Test:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.ecoTestNextDate)}">${v.ecoTestNextDate || 'N/A'}</span></p><p class="flex justify-between items-center"><span class="font-semibold">Insurance:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.insuranceNextDate)}">${v.insuranceNextDate || 'N/A'}</span></p></div></div></div><div class="mt-4"><button onclick="window.openVehicleLogModal('${v.id}')" class="w-full bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm hover:bg-gray-300">View Activity Log</button></div></div>`).join('')}</div>`, formFields: (item) => `
+                 { id: 'stock', title: 'Stock Management', itemName: 'Item', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Item', 'Supplier', 'Expiry', 'Quantity', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(item => `<tr class="border-b"><td class="py-2 px-3"><button class="text-blue-600 hover:underline" onclick="window.openStockHistoryModal('${item.id}')">${esc(item.name)}</button></td><td class="py-2 px-3">${esc(item.supplier)}</td><td class="py-2 px-3">${esc(item.expiry)}</td><td class="py-2 px-3 ${(Number(item.quantity)||0) < LOW_STOCK_THRESHOLD ? 'low-stock' : ''}">${esc(item.quantity)} ${esc(item.unit)}</td><td class="py-2 px-3">${item.archived ? '<span class="pill bg-gray-200 text-gray-700">Archived</span> ' : ''}${canEditModule('stock') || hasRole(['Vet','Carer']) ? `<button onclick="window.openAddEditModal('stock', '${item.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">${canEditModule('stock') ? 'Edit / Action' : 'Stock Action'}</button>` : '<span class="text-gray-400 text-xs">Read only</span>'}</td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div><label class="block">Item Name</label><input name="name" class="w-full p-2 border rounded" value="${item.name || ''}"></div>`, `<div><label class="block">Supplier</label><input name="supplier" class="w-full p-2 border rounded" value="${item.supplier || ''}"></div>`, `<div><label class="block">Batch</label><input name="batch" class="w-full p-2 border rounded" value="${item.batch || ''}"></div>`, `<div><label class="block">Expiry</label><input name="expiry" type="date" class="w-full p-2 border rounded" value="${item.expiry || ''}"></div>`, `<div><label class="block">Cost</label><input name="cost" type="number" class="w-full p-2 border rounded" value="${item.cost || ''}"></div>`, `<div><label class="block">Quantity</label><input name="quantity" type="number" class="w-full p-2 border rounded" value="${item.quantity || ''}"></div>`, `<div><label class="block">Unit</label><input name="unit" class="w-full p-2 border rounded" value="${item.unit || ''}"></div>`].join('') },
+                 { id: 'hr', title: 'Worker Details', itemName: 'Worker', render: (data) => `<table class="min-w-full bg-white"><thead class="bg-gray-200"><tr>${['Name', 'Role', 'Status', 'Contact', 'Actions'].map(h => `<th class="py-2 px-4 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(w => `<tr class="border-b"><td class="py-2 px-4">${esc(w.name)}</td><td class="py-2 px-4">${esc(w.role)}</td><td class="py-2 px-4"><span class="px-2 py-1 text-xs rounded-full ${getStatusColor(w.status)}">${esc(w.status)}</span></td><td class="py-2 px-4">${esc(w.contact)}</td><td class="py-2 px-4">${canEditModule('hr') ? `<button onclick=\"window.openAddEditModal('hr', '${w.id}')\" class=\"bg-yellow-500 text-white px-2 py-1 rounded text-xs hover:bg-yellow-600\">Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}</td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="font-semibold">Name</label><input name="name" class="w-full p-2 border rounded mt-1" value="${item.name || ''}"></div>`, `<div><label class="font-semibold">Role</label><input name="role" class="w-full p-2 border rounded mt-1" value="${item.role || ''}"></div>`, `<div><label class="font-semibold">Contact No.</label><input name="contact" class="w-full p-2 border rounded mt-1" value="${item.contact || ''}"></div>`, `<div><label class="font-semibold">Emergency Contact</label><input name="emergencyContact" class="w-full p-2 border rounded mt-1" value="${item.emergencyContact || ''}"></div>`, `<div class="md:col-span-2"><label class="font-semibold">Address</label><input name="address" class="w-full p-2 border rounded mt-1" value="${item.address || ''}"></div>`, `<div><label class="font-semibold">ID Number</label><input name="idNumber" class="w-full p-2 border rounded mt-1" value="${item.idNumber || ''}"></div>`, `<div><label class="font-semibold">Date Joined</label><input name="joinDate" type="date" class="w-full p-2 border rounded mt-1" value="${item.joinDate || today()}"></div>`, `<div><label class="font-semibold">Leave Days</label><input name="leaveDays" type="number" class="w-full p-2 border rounded mt-1" value="${item.leaveDays || 0}"></div>`, `<div><label class="font-semibold">Status</label><select name="status" class="w-full p-2 border rounded mt-1"><option ${item.status === 'Active' ? 'selected' : ''}>Active</option><option ${item.status === 'On Leave' ? 'selected' : ''}>On Leave</option></select></div></div>`].join('') },
+                 { id: 'vehicles', title: 'Vehicle & Machine Details', itemName: 'Asset', render: (data) => `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${(data||[]).map(v => `<div class="bg-white rounded-lg shadow-md p-4 flex flex-col justify-between"><div><div class="flex justify-between items-start"><h3 class="text-xl font-bold text-gray-800">${esc(v.name)} <span class="text-sm font-normal text-gray-500">(${esc(v.registrationNumber)})</span></h3>${canEditModule('vehicles') ? `<button onclick=\"window.openAddEditModal('vehicles', '${v.id}')\" class=\"bg-yellow-500 text-white px-2 py-1 rounded text-xs hover:bg-yellow-600\">Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}</div><div class="text-sm space-y-2 mt-2"><p><strong>Status:</strong> <span class="px-2 py-1 text-xs rounded-full ${getStatusColor(v.status)}">${esc(v.status)}</span></p><p><strong>Mileage:</strong> ${esc(v.mileage || 0)} km</p><p><strong>Fuel Cost:</strong> Rs. ${esc(v.totalFuelCost || 0)}</p><div class="border-t pt-2 mt-2 space-y-1"><p class="flex justify-between items-center"><span class="font-semibold">License:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.revenueLicenseNextDate)}">${v.revenueLicenseNextDate || 'N/A'}</span></p><p class="flex justify-between items-center"><span class="font-semibold">Eco Test:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.ecoTestNextDate)}">${v.ecoTestNextDate || 'N/A'}</span></p><p class="flex justify-between items-center"><span class="font-semibold">Insurance:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.insuranceNextDate)}">${v.insuranceNextDate || 'N/A'}</span></p></div></div></div><div class="mt-4"><button onclick="window.openVehicleLogModal('${v.id}')" class="w-full bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm hover:bg-gray-300">View Activity Log</button></div></div>`).join('')}</div>`, formFields: (item) => `
                     <fieldset class="md:col-span-2 border p-4 rounded-lg"><legend class="font-bold px-2">Vehicle Information</legend>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div><label class="font-semibold">Name</label><input name="name" class="w-full p-2 border rounded mt-1" value="${item.name || ''}"></div>
@@ -4647,9 +5095,9 @@
                         </div>
                     </fieldset>
                  `},
-                 { id: 'donations', title: 'Donations', itemName: 'Donation', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date', 'Donor', 'Type', 'Amount (LKR)', 'Details', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(d => `<tr><td class="py-2 px-3">${esc(d.date)}</td><td class="py-2 px-3">${esc(d.donor)}</td><td class="py-2 px-3">${esc(d.type)}</td><td class="py-2 px-3">${esc(d.amount)}</td><td class="py-2 px-3">${esc(d.details)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('donations', '${d.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div>`, `<div><label>Donor</label><input name="donor" class="w-full p-2 border" value="${item.donor || ''}"></div>`, `<div><label>Type</label><select name="type" class="w-full p-2 border"><option ${item.type === 'Monetary' ? 'selected' : ''}>Monetary</option><option ${item.type === 'In-Kind' ? 'selected' : ''}>In-Kind</option></select></div>`, `<div><label>Amount/Value</label><input name="amount" type="number" class="w-full p-2 border" value="${item.amount || ''}"></div>`, `<div class="md:col-span-2"><label>Details</label><input name="details" class="w-full p-2 border" value="${item.details || ''}"></div></div>`].join('') },
+                 { id: 'donations', title: 'Donations', itemName: 'Donation', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date', 'Donor', 'Type', 'Amount (LKR)', 'Details', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(d => `<tr><td class="py-2 px-3">${esc(d.date)}</td><td class="py-2 px-3">${esc(d.donor)}</td><td class="py-2 px-3">${esc(d.type)}</td><td class="py-2 px-3">${esc(d.amount)}</td><td class="py-2 px-3">${esc(d.details)}</td><td class="py-2 px-3">${canEditModule('donations') ? `<button onclick=\"window.openAddEditModal('donations', '${d.id}')\" class=\"bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600\">Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}</td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div>`, `<div><label>Donor</label><input name="donor" class="w-full p-2 border" value="${item.donor || ''}"></div>`, `<div><label>Type</label><select name="type" class="w-full p-2 border"><option ${item.type === 'Monetary' ? 'selected' : ''}>Monetary</option><option ${item.type === 'In-Kind' ? 'selected' : ''}>In-Kind</option></select></div>`, `<div><label>Amount/Value</label><input name="amount" type="number" class="w-full p-2 border" value="${item.amount || ''}"></div>`, `<div class="md:col-span-2"><label>Details</label><input name="details" class="w-full p-2 border" value="${item.details || ''}"></div></div>`].join('') },
                  { id: 'costs', title: 'Monthly Costs', itemName: 'Cost', 
-                   render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date Range', 'Category', 'Item', 'Amount (LKR)', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(c => `<tr><td class="py-2 px-3">${esc(c.date)}${c.dateEnd ? ` to ${esc(c.dateEnd)}` : ''}</td><td class="py-2 px-3">${esc(c.category)}</td><td class="py-2 px-3">${esc(c.item)}</td><td class="py-2 px-3">${esc(c.amount)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('costs', '${c.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, 
+                   render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date Range', 'Category', 'Item', 'Amount (LKR)', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(c => `<tr><td class="py-2 px-3">${esc(c.date)}${c.dateEnd ? ` to ${esc(c.dateEnd)}` : ''}</td><td class="py-2 px-3">${esc(c.category)}</td><td class="py-2 px-3">${esc(c.item)}</td><td class="py-2 px-3">${esc(c.amount)}</td><td class="py-2 px-3">${canEditModule('costs') ? `<button onclick=\"window.openAddEditModal('costs', '${c.id}')\" class=\"bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600\">Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}</td></tr>`).join('')}</tbody></table>`, 
                    formFields: (item) => `<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date From</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div><div><label>Date To (optional)</label><input name="dateEnd" type="date" class="w-full p-2 border" value="${item.dateEnd || ''}"></div><div><label>Category</label><select name="category" class="w-full p-2 border">${['Vet bills', 'Construction', 'Staff expenses (food, phone cards etc.)', 'Vehicle Maintenance', 'Transport', 'Staff Salary (sanctuary)', 'Utilities (Electricity/Water/Internet)', 'Food', 'Medicine', 'Building Maintenance', 'Goods', 'Equipments', 'volunteer expenses', 'Other'].map(cat => `<option ${item.category === cat ? 'selected' : ''}>${cat}</option>`).join('')}</select></div><div><label>Item/Description</label><input name="item" class="w-full p-2 border" value="${item.item || ''}"></div><div class="md:col-span-2"><label>Amount</label><input name="amount" type="number" class="w-full p-2 border" value="${item.amount || ''}"></div></div>`
                  },
                  {
@@ -4659,13 +5107,13 @@
                             <div class="bg-gray-50 p-4 rounded-lg">
                                 <h4 class="font-bold">${esc(p.areaName)} - ${esc(p.date)}</h4>
                                 <p>Total Sterilizations: ${p.totalSterilizations || 0} | Total Cost: Rs. ${p.totalCost || '0.00'}</p>
-                                <button onclick="window.openAddEditModal('programs', '${p.id}')" class="text-blue-500 text-sm">View/Edit</button>
+                                ${canEditModule('programs') ? `<button onclick=\"window.openAddEditModal('programs', '${p.id}')\" class=\"text-blue-500 text-sm\">View/Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}
                             </div>`).join('');
                         const awarenessPrograms = data.filter(p => p.programType === 'Education/Awareness').map(p => `
                              <div class="bg-gray-50 p-4 rounded-lg">
                                 <h4 class="font-bold">${esc(p.location)} - ${esc(p.awarenessDate)}</h4>
                                 <p>Participants: ${p.participants || 0} | Type: ${p.audienceType || 'N/A'}</p>
-                                <button onclick="window.openAddEditModal('programs', '${p.id}')" class="text-blue-500 text-sm">View/Edit</button>
+                                ${canEditModule('programs') ? `<button onclick=\"window.openAddEditModal('programs', '${p.id}')\" class=\"text-blue-500 text-sm\">View/Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}
                             </div>`).join('');
 
                         return `<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -4710,7 +5158,7 @@
                         `;
                     }
                 },
-                 { id: 'outbreaks', title: 'Outbreaks', itemName: 'Outbreak', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date', 'Disease', 'Status', 'Details', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(o => `<tr><td class="py-2 px-3">${esc(o.date)}</td><td class="py-2 px-3">${esc(o.disease)}</td><td class="py-2 px-3"><span class="pill ${getOutbreakStatusColor(o.status)}">${esc(o.status)}</span></td><td class="py-2 px-3">${esc(o.details)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('outbreaks', '${o.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div>`, `<div><label>Disease</label><input name="disease" class="w-full p-2 border" value="${item.disease || ''}"></div>`, `<div><label>Status</label><select name="status" class="w-full p-2 border"><option ${item.status === 'Active' ? 'selected' : ''}>Active</option><option ${item.status === 'Contained' ? 'selected' : ''}>Contained</option><option ${item.status === 'Resolved' ? 'selected' : ''}>Resolved</option></select></div>`, `<div class="md:col-span-2"><label>Details</label><input name="details" class="w-full p-2 border" value="${item.details || ''}"></div></div>`].join('') }
+                 { id: 'outbreaks', title: 'Outbreaks', itemName: 'Outbreak', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date', 'Disease', 'Status', 'Details', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(o => `<tr><td class="py-2 px-3">${esc(o.date)}</td><td class="py-2 px-3">${esc(o.disease)}</td><td class="py-2 px-3"><span class="pill ${getOutbreakStatusColor(o.status)}">${esc(o.status)}</span></td><td class="py-2 px-3">${esc(o.details)}</td><td class="py-2 px-3">${canEditModule('outbreaks') ? `<button onclick=\"window.openAddEditModal('outbreaks', '${o.id}')\" class=\"bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600\">Edit</button>` : '<span class=\"text-gray-400 text-xs\">Read only</span>'}</td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div>`, `<div><label>Disease</label><input name="disease" class="w-full p-2 border" value="${item.disease || ''}"></div>`, `<div><label>Status</label><select name="status" class="w-full p-2 border"><option ${item.status === 'Active' ? 'selected' : ''}>Active</option><option ${item.status === 'Contained' ? 'selected' : ''}>Contained</option><option ${item.status === 'Resolved' ? 'selected' : ''}>Resolved</option></select></div>`, `<div class="md:col-span-2"><label>Details</label><input name="details" class="w-full p-2 border" value="${item.details || ''}"></div></div>`].join('') }
             ];
             
             moduleConfigs.forEach(createModule);
@@ -4749,8 +5197,8 @@
         }
 
         window.openAddVehicleActivityModal = () => {
+            if (!requireRole(['Owner','Admin','Vet','Carer'], 'add vehicle activity')) return;
             const vehicleOptions = vehicles
-                .filter(v => v.type === 'Vehicle')
                 .map(v => `<option value="${v.id}">${esc(v.name)} (${esc(v.registrationNumber)})</option>`).join('');
 
             modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Add Vehicle Activity</h2>`;
@@ -4821,46 +5269,36 @@
         };
 
         window.saveVehicleActivity = async () => {
+            if (!requireRole(['Owner','Admin','Vet','Carer'], 'add vehicle activity')) return;
             try {
                 const form = document.getElementById('vehicleActivityForm');
                 const vehicleId = form.querySelector('[name="vehicleId"]').value;
                 if (!vehicleId) return showAppAlert('Error', 'Please select a vehicle.');
-
-                const vehicleRef = dataDoc("vehicles", vehicleId);
-                const vehicleDoc = await getDoc(vehicleRef);
-                const vehicleData = vehicleDoc.data();
-
                 const dayMileage = Number(form.querySelector('[name="dayMileage"]').value) || 0;
                 const fuelCost = Number(form.querySelector('[name="fuelCost"]').value) || 0;
-
-                const newTotalMileage = (Number(vehicleData.mileage) || 0) + dayMileage;
-                const newTotalFuelCost = (Number(vehicleData.totalFuelCost) || 0) + fuelCost;
-
-                const newActivity = {
-                    date: form.querySelector('[name="date"]').value || today(),
-                    type: form.querySelector('[name="type"]').value,
-                    dayMileage: dayMileage,
-                    fuelCost: fuelCost,
-                    fuelLitres: Number(form.querySelector('[name="fuelLitres"]').value) || 0,
-                    notes: form.querySelector('[name="notes"]').value || '',
-                    mileageBefore: vehicleData.mileage || 0,
-                    mileageAfter: newTotalMileage
-                };
-
-                const updatedActivityLog = [newActivity, ...(vehicleData.activityLog || [])];
-
-                await updateDoc(vehicleRef, {
-                    mileage: newTotalMileage,
-                    totalFuelCost: newTotalFuelCost,
-                    activityLog: updatedActivityLog
+                const fuelLitres = Number(form.querySelector('[name="fuelLitres"]').value) || 0;
+                const date = form.querySelector('[name="date"]').value || today();
+                const type = form.querySelector('[name="type"]').value;
+                const notes = form.querySelector('[name="notes"]').value || '';
+                await runTransaction(db, async (transaction) => {
+                    const vehicleRef = dataDoc('vehicles', vehicleId);
+                    const snap = await transaction.get(vehicleRef);
+                    if (!snap.exists()) throw new Error('Vehicle not found.');
+                    const vehicleData = snap.data();
+                    const mileageBefore = Number(vehicleData.mileage) || 0;
+                    const newActivity = { id: `veh_${Date.now()}_${Math.random().toString(36).slice(2,8)}`, date, type, dayMileage, fuelCost, fuelLitres, notes,
+                        mileageBefore, mileageAfter: mileageBefore + dayMileage, by: userId };
+                    transaction.update(vehicleRef, {
+                        mileage: mileageBefore + dayMileage,
+                        totalFuelCost: (Number(vehicleData.totalFuelCost) || 0) + fuelCost,
+                        activityLog: [newActivity, ...(vehicleData.activityLog || [])],
+                    });
+                    auditInTransaction(transaction, 'vehicle.activity', 'vehicles', vehicleId,
+                        `Vehicle activity for ${vehicleData.name || vehicleId}`);
                 });
-
                 showAppAlert('Success', 'Vehicle activity has been logged.');
-                 closeAppModal();
-            } catch (e) {
-                console.error('Error saving vehicle activity:', e);
-                handleFirestoreError(e, 'saving vehicle activity');
-            }
+                closeAppModal();
+            } catch (e) { console.error('Error saving vehicle activity:', e); handleFirestoreError(e, 'saving vehicle activity'); }
         };
 
         window.openVehicleLogModal = (vehicleId) => {
