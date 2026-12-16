@@ -1,0 +1,2193 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-gray-50">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- Fix Favicon 404 -->
+    <link rel="icon" href="data:,">
+    <title>Baw Baw Cow Rescue Portal</title>
+    
+    <!-- 1. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- 3. PapaParse (CSV Import) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+    <!-- 4. SheetJS (Excel Export) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+    <!-- 5. jsPDF (PDF Export) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+
+    <style>
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #c0c0c0; border-radius: 6px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a0a0a0; }
+
+        /* Print-specific styles */
+        @media print {
+            body { background-color: #fff; }
+            #mainDashboard, #appHeader, #addCowButton, #profileButtons, #loadingIndicator, #authStatus, #confirmModal, #ownerModal, #reportsView, #bulkActionBar { display: none !important; }
+            #profileView {
+                display: block !important;
+                visibility: visible !important;
+                position: absolute;
+                left: 0; top: 0; width: 100%;
+                box-shadow: none; border: none;
+                margin: 0; padding: 0;
+            }
+            #profilePrintHeader { display: block !important; }
+        }
+
+        .modal-backdrop { background-color: rgba(0, 0, 0, 0.5); }
+        
+        /* Icon sizes */
+        .icon-sm { width: 16px; height: 16px; }
+        .icon-md { width: 20px; height: 20px; }
+        .icon-lg { width: 24px; height: 24px; }
+    </style>
+</head>
+<body class="h-full flex flex-col font-['Inter',_sans-serif] text-gray-800">
+    
+    <!-- App Header -->
+    <header id="appHeader" class="bg-white shadow-md z-20 relative">
+        <nav class="container mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between items-center h-16">
+                <div class="flex items-center cursor-pointer" onclick="window.location.reload()">
+                    <img src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg" alt="Baw Baw Logo" class="h-10 w-10 rounded-full object-cover shadow-lg" onerror="this.style.display='none'">
+                    <span class="ml-3 text-2xl font-bold text-gray-900 hidden sm:block">Baw Baw Cow Rescue Portal</span>
+                    <span class="ml-3 text-xl font-bold text-gray-900 sm:hidden">Baw Baw Portal</span>
+                </div>
+                
+                <div class="flex items-center gap-4">
+                    <div id="authStatus" class="text-xs text-gray-400 hidden sm:block">Connecting...</div>
+                </div>
+            </div>
+        </nav>
+    </header>
+
+    <!-- Loading Indicator -->
+    <div id="loadingIndicator" class="flex-grow flex flex-col justify-center items-center text-gray-500 px-6">
+        <div class="loader ease-linear rounded-full border-4 border-t-4 border-gray-200 h-12 w-12 mb-4"></div>
+        <style>.loader { border-top-color: #10b981; animation: spinner 1.2s linear infinite; } @keyframes spinner { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
+        <p class="text-lg font-medium">Syncing with Database...</p>
+        <p id="envInfo" class="text-xs text-gray-400 mt-2"></p>
+    </div>
+
+    <!-- Main Dashboard View -->
+    <main id="mainDashboard" class="hidden flex-grow bg-gray-50 overflow-auto">
+        <div class="container mx-auto px-4 sm:px-6 lg:px-8 py-8">
+            
+            <!-- Top Statistics / Summary Cards -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs text-gray-500 uppercase font-bold">Total Animals</div>
+                    <div id="statTotal" class="text-2xl font-bold text-indigo-600">0</div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs text-gray-500 uppercase font-bold">Alive</div>
+                    <div id="statAlive" class="text-2xl font-bold text-green-600">0</div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs text-gray-500 uppercase font-bold">Deceased</div>
+                    <div id="statDeceased" class="text-2xl font-bold text-gray-400">0</div>
+                </div>
+                <div class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                    <div class="text-xs text-gray-500 uppercase font-bold">Owners</div>
+                    <div id="statOwners" class="text-2xl font-bold text-orange-500">0</div>
+                </div>
+            </div>
+
+            <!-- Controls Bar -->
+            <div class="bg-white p-4 rounded-xl shadow-sm mb-6">
+                <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    
+                    <!-- Search -->
+                    <div class="relative flex-grow max-w-lg">
+                        <input id="searchInput" type="text" placeholder="Search ID, Name, Chip, Owner..." class="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 bg-gray-50 focus:bg-white transition-all">
+                        <div class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
+                            <i data-lucide="search" class="icon-md"></i>
+                        </div>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="flex items-center gap-2 flex-wrap justify-end">
+                         <button id="openChipSearchButton" class="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg shadow-sm hover:bg-teal-700 transition-colors">
+                            <i data-lucide="scan-search" class="icon-sm"></i>
+                            <span class="hidden sm:inline">Find Chip</span>
+                        </button>
+                        <button id="connectReaderButton" class="flex items-center gap-1 px-2 py-2 bg-teal-100 text-teal-700 rounded-lg shadow-sm hover:bg-teal-200 transition-colors border border-teal-200" title="Connect RFID Reader">
+                            <i data-lucide="bluetooth" class="icon-sm"></i>
+                            <span id="readerStatusDot" class="h-2 w-2 rounded-full bg-teal-500"></span>
+                        </button>
+                        <label class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg shadow-sm cursor-pointer hover:bg-blue-700 transition-colors">
+                            <i data-lucide="upload" class="icon-sm"></i>
+                            <span class="hidden sm:inline">Import</span>
+                            <input type="file" id="importCsvInput" class="hidden" accept=".csv">
+                        </label>
+                        <button id="exportExcelButton" class="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg shadow-sm hover:bg-green-700 transition-colors">
+                            <i data-lucide="file-spreadsheet" class="icon-sm"></i>
+                            <span class="hidden sm:inline">Export</span>
+                        </button>
+                        <button id="openReportsButton" class="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg shadow-sm hover:bg-purple-700 transition-colors">
+                            <i data-lucide="bar-chart-3" class="icon-sm"></i>
+                            <span class="hidden sm:inline">Reports</span>
+                        </button>
+                        <button id="addCowButton" class="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg shadow-sm hover:bg-indigo-700 transition-colors font-medium">
+                            <i data-lucide="plus" class="icon-sm"></i>
+                            <span>Add New</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Filters & View Toggles -->
+                <div class="mt-6 flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-t border-gray-100 pt-4">
+                    
+                    <div class="flex flex-col sm:flex-row gap-4">
+                        <!-- Status Filter -->
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-bold text-gray-500 uppercase tracking-wide">Status:</span>
+                            <div class="flex bg-gray-100 rounded-lg p-1">
+                                <button data-filter="all" class="filter-btn active-filter px-3 py-1 rounded-md text-xs font-medium transition-all">All</button>
+                                <button data-filter="Alive" class="filter-btn px-3 py-1 rounded-md text-xs font-medium text-gray-500 hover:text-gray-900 transition-all">Alive</button>
+                                <button data-filter="Deceased" class="filter-btn px-3 py-1 rounded-md text-xs font-medium text-gray-500 hover:text-gray-900 transition-all">Deceased</button>
+                            </div>
+                        </div>
+
+                        <!-- Archive Toggle -->
+                        <div class="flex items-center gap-2">
+                            <label class="flex items-center gap-2 cursor-pointer">
+                                <input id="showArchivedToggle" type="checkbox" class="w-4 h-4 text-gray-600 rounded focus:ring-gray-500 border-gray-300">
+                                <span class="text-xs font-bold text-gray-500 uppercase tracking-wide">Show Archived (<span id="archivedCount">0</span>)</span>
+                            </label>
+                        </div>
+
+                        <!-- Date Filter -->
+                        <div class="flex items-center gap-2">
+                             <span class="text-xs font-bold text-gray-500 uppercase tracking-wide">Rescue Date:</span>
+                             <div class="flex gap-2">
+                                 <select id="filterMonth" class="bg-gray-100 border-none text-xs font-medium rounded-md py-1.5 pl-3 pr-8 focus:ring-2 focus:ring-indigo-500">
+                                     <option value="all">Month (All)</option>
+                                     <option value="1">Jan</option>
+                                     <option value="2">Feb</option>
+                                     <option value="3">Mar</option>
+                                     <option value="4">Apr</option>
+                                     <option value="5">May</option>
+                                     <option value="6">Jun</option>
+                                     <option value="7">Jul</option>
+                                     <option value="8">Aug</option>
+                                     <option value="9">Sep</option>
+                                     <option value="10">Oct</option>
+                                     <option value="11">Nov</option>
+                                     <option value="12">Dec</option>
+                                 </select>
+                                 <select id="filterYear" class="bg-gray-100 border-none text-xs font-medium rounded-md py-1.5 pl-3 pr-8 focus:ring-2 focus:ring-indigo-500">
+                                     <option value="all">Year (All)</option>
+                                     <!-- Populated via JS -->
+                                 </select>
+                             </div>
+                        </div>
+
+                        <!-- Sort -->
+                        <div class="flex items-center gap-2">
+                            <label for="sortCows" class="text-xs font-bold text-gray-500 uppercase tracking-wide">Sort:</label>
+                            <select id="sortCows" class="bg-gray-100 border-none text-xs font-medium rounded-md py-1.5 pl-3 pr-8 focus:ring-2 focus:ring-indigo-500">
+                                <option value="default">Default</option>
+                                <option value="rescueDateAsc">Rescue Date (Oldest)</option>
+                                <option value="rescueDateDesc">Rescue Date (Newest)</option>
+                                <option value="idAsc">Cow ID (A-Z)</option>
+                                <option value="idDesc">Cow ID (Z-A)</option>
+                                <option value="nameAsc">Name (A-Z)</option>
+                                <option value="nameDesc">Name (Z-A)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- View Mode Toggle -->
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-bold text-gray-500 uppercase tracking-wide">View:</span>
+                        <div class="flex bg-gray-100 rounded-lg p-1">
+                            <button id="viewCowsBtn" class="view-btn active-view px-3 py-1 rounded-md text-xs font-medium flex items-center gap-2 transition-all">
+                                <i data-lucide="layout-grid" class="icon-sm"></i> Cows
+                            </button>
+                            <button id="viewOwnersBtn" class="view-btn px-3 py-1 rounded-md text-xs font-medium text-gray-500 hover:text-gray-900 flex items-center gap-2 transition-all">
+                                <i data-lucide="users" class="icon-sm"></i> Owners
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- VIEW: Cow List -->
+            <div id="cowListView" class="block">
+                <div class="flex items-center justify-between mb-4 bg-white p-3 rounded-lg shadow-sm border border-gray-100">
+                    <label class="flex items-center gap-2 cursor-pointer">
+                        <input id="selectAllToggle" type="checkbox" class="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300">
+                        <span class="text-sm font-medium text-gray-700">Select All Visible</span>
+                    </label>
+                    <span id="selectedCount" class="text-xs text-gray-500">0 selected</span>
+                </div>
+                <div id="cowList" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
+                    <!-- JS will populate this -->
+                </div>
+            </div>
+
+            <!-- Floating Bulk Action Bar -->
+            <div id="bulkActionBar" class="hidden fixed bottom-6 left-1/2 -translate-x-1/2 z-30 bg-gray-900 text-white rounded-2xl shadow-2xl px-4 py-3 flex items-center gap-3">
+                <span id="bulkCount" class="text-sm font-medium px-2">0 selected</span>
+                <div class="h-6 w-px bg-gray-700"></div>
+                <button id="bulkArchiveBtn" class="flex items-center gap-1 px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg text-xs font-bold transition-colors">
+                    <i data-lucide="archive" class="icon-sm"></i> Archive
+                </button>
+                <button id="bulkUnarchiveBtn" class="flex items-center gap-1 px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-lg text-xs font-bold transition-colors">
+                    <i data-lucide="archive-restore" class="icon-sm"></i> Unarchive
+                </button>
+                <button id="bulkStatusBtn" class="flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded-lg text-xs font-bold transition-colors">
+                    <i data-lucide="refresh-cw" class="icon-sm"></i> Set Status
+                </button>
+                <button id="bulkExportBtn" class="flex items-center gap-1 px-3 py-1.5 bg-green-600 hover:bg-green-500 rounded-lg text-xs font-bold transition-colors">
+                    <i data-lucide="file-spreadsheet" class="icon-sm"></i> Export
+                </button>
+                <button id="bulkDeleteBtn" class="flex items-center gap-1 px-3 py-1.5 bg-red-600 hover:bg-red-500 rounded-lg text-xs font-bold transition-colors">
+                    <i data-lucide="trash-2" class="icon-sm"></i> Delete
+                </button>
+                <div class="h-6 w-px bg-gray-700"></div>
+                <button id="bulkClearBtn" class="flex items-center gap-1 px-2 py-1.5 text-gray-400 hover:text-white text-xs font-medium transition-colors">
+                    <i data-lucide="x" class="icon-sm"></i> Clear
+                </button>
+            </div>
+
+            <!-- VIEW: Owner List -->
+            <div id="ownerListView" class="hidden">
+                <div id="ownerList" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    <!-- JS will populate this -->
+                </div>
+            </div>
+
+            <!-- No Results State -->
+            <div id="noResults" class="hidden flex flex-col items-center justify-center py-20 text-center">
+                <div class="bg-gray-100 p-4 rounded-full mb-4">
+                    <i data-lucide="search-x" class="h-8 w-8 text-gray-400"></i>
+                </div>
+                <h3 class="text-lg font-medium text-gray-900">No matches found</h3>
+                <p class="text-sm text-gray-500 mt-1">Try adjusting your search or filters.</p>
+            </div>
+        </div>
+    </main>
+
+    <!-- PROFILE VIEW (Full Screen) -->
+    <section id="profileView" class="hidden absolute top-0 left-0 w-full h-full bg-gray-100 z-30 overflow-auto">
+        <div class="container mx-auto p-4 sm:p-8 max-w-5xl">
+            <div id="profileButtons" class="flex justify-between mb-6">
+                <button id="backToDashboardButton" class="flex items-center gap-2 px-4 py-2 bg-white text-gray-700 rounded-lg shadow-sm hover:bg-gray-50 transition-colors border border-gray-200 font-medium">
+                    <i data-lucide="arrow-left" class="icon-sm"></i> Back
+                </button>
+                <div class="flex gap-3">
+                    <button id="archiveProfileButton" class="flex items-center gap-2 px-4 py-2 bg-gray-600 text-white rounded-lg shadow-sm hover:bg-gray-700 transition-colors font-medium">
+                        <i data-lucide="archive" class="icon-sm"></i> <span id="archiveButtonLabel">Archive</span>
+                    </button>
+                    <button id="printProfileButton" class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 transition-colors font-medium">
+                        <i data-lucide="printer" class="icon-sm"></i> Print
+                    </button>
+                    <button id="editCowButton" class="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg shadow-sm hover:bg-indigo-700 transition-colors font-medium">
+                        <i data-lucide="edit-3" class="icon-sm"></i> Edit
+                    </button>
+                </div>
+            </div>
+            
+            <div id="profileContent" class="bg-white p-8 rounded-2xl shadow-xl border border-gray-100">
+                <!-- Print Header -->
+                <div id="profilePrintHeader" class="hidden mb-8 pb-4 border-b border-gray-200">
+                    <div class="flex items-center gap-3 mb-2">
+                         <img src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg" alt="Logo" class="h-10 w-10 rounded-full object-cover">
+                         <h1 class="text-3xl font-bold text-gray-900">Baw Baw Cow Rescue</h1>
+                    </div>
+                    <h2 class="text-xl text-gray-500">Animal Profile Record</h2>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+                    <!-- Left: Image & Status -->
+                    <div class="md:col-span-1 flex flex-col">
+                        <div class="relative aspect-square w-full mb-4 bg-gray-100 rounded-xl overflow-hidden shadow-inner">
+                            <img id="profileImage" class="w-full h-full object-cover" src="" alt="Cow Profile">
+                            <div class="absolute top-4 right-4 flex flex-col gap-2 items-end">
+                                <span id="profileStatus" class="px-3 py-1 rounded-full text-sm font-bold shadow-sm bg-white"></span>
+                                <span id="profileArchivedBadge" class="hidden px-3 py-1 rounded-full text-sm font-bold shadow-sm bg-gray-700 text-white">ARCHIVED</span>
+                            </div>
+                        </div>
+                        
+                        <div class="text-center mb-6">
+                            <h3 id="profileMainId" class="text-3xl font-bold text-gray-900 mb-1 font-mono"></h3>
+                            <div id="profileSecondaryName" class="inline-block px-3 py-1 bg-indigo-50 text-indigo-700 text-sm font-bold rounded-lg"></div>
+                        </div>
+
+                        <!-- Owner Contact Block (Mobile Friendly) -->
+                        <div class="bg-orange-50 p-4 rounded-xl border border-orange-100 mb-4">
+                            <h4 class="text-xs font-bold text-orange-800 uppercase mb-2">Owner Contact</h4>
+                            <p id="displayCustodianName" class="font-semibold text-gray-900"></p>
+                            <p id="displayCustodianAddress" class="text-sm text-gray-600 mb-3 line-clamp-2"></p>
+                            
+                            <div class="flex gap-2">
+                                <a id="btnCall" href="#" class="flex-1 flex items-center justify-center gap-2 bg-white border border-gray-200 py-2 rounded-lg text-gray-700 hover:bg-gray-50 hover:text-green-600 transition-colors">
+                                    <i data-lucide="phone" class="icon-sm"></i> Call
+                                </a>
+                                <a id="btnWhatsapp" href="#" target="_blank" class="flex-1 flex items-center justify-center gap-2 bg-green-50 border border-green-600 py-2 rounded-lg text-white hover:bg-green-600 transition-colors">
+                                    <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.008-.57-.008-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> WhatsApp
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- Image Upload (hidden in print) -->
+                        <div class="mt-auto print:hidden p-4 border border-dashed border-gray-300 rounded-xl bg-gray-50">
+                            <label class="block text-xs font-bold text-gray-500 mb-2 uppercase">Update Photo</label>
+                            <div class="flex gap-2">
+                                <input type="file" id="imageUpload" class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-indigo-100 file:text-indigo-700 hover:file:bg-indigo-200 cursor-pointer">
+                            </div>
+                            <button id="imageUploadButton" class="hidden mt-3 w-full flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg text-sm hover:bg-green-700 transition-colors font-medium">
+                                <i data-lucide="upload-cloud" class="icon-sm"></i> Upload
+                            </button>
+                            <div id="uploadProgress" class="hidden mt-3 w-full bg-gray-200 rounded-full h-1.5">
+                                <div id="uploadProgressBar" class="bg-green-500 h-1.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Details -->
+                    <div class="md:col-span-2">
+                        <!-- Animal Details -->
+                        <div class="mb-8">
+                            <h4 class="flex items-center gap-2 text-lg font-bold text-indigo-800 border-b border-indigo-100 pb-3 mb-4">
+                                <i data-lucide="info" class="icon-sm"></i> Animal Details
+                            </h4>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-sm">
+                                <div id="field_chipNumber" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Chip Number</div>
+                                    <span class="font-mono font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_rescueDate" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Rescue Date</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_type" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Type</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_gender" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Gender</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_color" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Color</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_price" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Price</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_condition" class="sm:col-span-2 p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Initial Condition</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_remarks" class="sm:col-span-2 p-3 bg-amber-50 rounded-lg border border-amber-100">
+                                    <div class="text-xs text-amber-600 uppercase font-bold">Remarks</div>
+                                    <span class="font-medium text-gray-800 italic"></span>
+                                </div>
+                                <div id="field_lastVisited" class="sm:col-span-2 p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Last Visited</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_motherId" class="hidden sm:col-span-2 p-3 bg-indigo-50 rounded-lg border border-indigo-100 cursor-pointer hover:bg-indigo-100 transition-colors">
+                                    <div class="text-xs text-indigo-600 uppercase font-bold">Mother Profile</div>
+                                    <span class="font-medium text-indigo-900 flex items-center gap-2"><i data-lucide="link" class="icon-sm"></i> <span></span></span>
+                                </div>
+                                <div id="field_babyId" class="hidden sm:col-span-2 p-3 bg-indigo-50 rounded-lg border border-indigo-100 cursor-pointer hover:bg-indigo-100 transition-colors">
+                                    <div class="text-xs text-indigo-600 uppercase font-bold">Baby/Calf Profile</div>
+                                    <span class="font-medium text-indigo-900 flex items-center gap-2"><i data-lucide="link" class="icon-sm"></i> <span></span></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Owner Details (Detailed) -->
+                        <div>
+                            <h4 class="flex items-center gap-2 text-lg font-bold text-orange-700 border-b border-orange-100 pb-3 mb-4">
+                                <i data-lucide="user-check" class="icon-sm"></i> Owner Agreement
+                            </h4>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-sm">
+                                <div id="field_agreementNumber" class="sm:col-span-2 p-3 bg-orange-50 rounded-lg border border-orange-100">
+                                    <div class="text-xs text-orange-600 uppercase font-bold">Agreement #</div>
+                                    <span class="font-mono font-bold text-gray-900"></span>
+                                </div>
+                                <div id="field_custodianName" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Name</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_custodianNic" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">NIC</div>
+                                    <span class="font-mono font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_custodianContact" class="p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Contact</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                                <div id="field_custodianAddress" class="sm:col-span-2 p-3 bg-gray-50 rounded-lg">
+                                    <div class="text-xs text-gray-500 uppercase">Address</div>
+                                    <span class="font-medium text-gray-900"></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- REPORTS VIEW -->
+    <section id="reportsView" class="hidden absolute top-0 left-0 w-full h-full bg-gray-100 z-30 overflow-auto">
+        <div class="container mx-auto p-4 sm:p-8 max-w-6xl">
+            <div class="flex justify-between items-center mb-6">
+                <div>
+                    <h2 class="text-3xl font-bold text-gray-900">Reports</h2>
+                    <p class="text-sm text-gray-500 mt-1">Archived records are excluded from all reports.</p>
+                </div>
+                <button id="backFromReportsButton" class="flex items-center gap-2 px-4 py-2 bg-white text-gray-700 rounded-lg shadow-sm hover:bg-gray-50 transition-colors border border-gray-200 font-medium">
+                    <i data-lucide="arrow-left" class="icon-sm"></i> Back
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+                <button data-report="monthlyRescue" class="report-card text-left bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all">
+                    <div class="h-10 w-10 bg-purple-100 rounded-full flex items-center justify-center mb-3">
+                        <i data-lucide="calendar-days" class="icon-md text-purple-600"></i>
+                    </div>
+                    <h3 class="font-bold text-gray-900">Monthly Rescue Summary</h3>
+                    <p class="text-xs text-gray-500 mt-1">Rescues per month with alive/deceased split.</p>
+                </button>
+                <button data-report="ownerInventory" class="report-card text-left bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all">
+                    <div class="h-10 w-10 bg-orange-100 rounded-full flex items-center justify-center mb-3">
+                        <i data-lucide="users" class="icon-md text-orange-600"></i>
+                    </div>
+                    <h3 class="font-bold text-gray-900">Owner Inventory</h3>
+                    <p class="text-xs text-gray-500 mt-1">All animals per owner with contact + count.</p>
+                </button>
+                <button data-report="statusSummary" class="report-card text-left bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all">
+                    <div class="h-10 w-10 bg-green-100 rounded-full flex items-center justify-center mb-3">
+                        <i data-lucide="activity" class="icon-md text-green-600"></i>
+                    </div>
+                    <h3 class="font-bold text-gray-900">Status Summary</h3>
+                    <p class="text-xs text-gray-500 mt-1">Current alive/deceased snapshot.</p>
+                </button>
+                <button data-report="visitCompliance" class="report-card text-left bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all">
+                    <div class="h-10 w-10 bg-amber-100 rounded-full flex items-center justify-center mb-3">
+                        <i data-lucide="alert-triangle" class="icon-md text-amber-600"></i>
+                    </div>
+                    <h3 class="font-bold text-gray-900">Visit Compliance</h3>
+                    <p class="text-xs text-gray-500 mt-1">Animals overdue for welfare visits (30/60/90 days).</p>
+                </button>
+                <button data-report="agreementRegister" class="report-card text-left bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all">
+                    <div class="h-10 w-10 bg-blue-100 rounded-full flex items-center justify-center mb-3">
+                        <i data-lucide="file-text" class="icon-md text-blue-600"></i>
+                    </div>
+                    <h3 class="font-bold text-gray-900">Agreement Register</h3>
+                    <p class="text-xs text-gray-500 mt-1">All agreements with owner details.</p>
+                </button>
+                <button data-report="recentActivity" class="report-card text-left bg-white p-5 rounded-xl shadow-sm border border-gray-100 hover:border-purple-300 hover:shadow-md transition-all">
+                    <div class="h-10 w-10 bg-indigo-100 rounded-full flex items-center justify-center mb-3">
+                        <i data-lucide="clock" class="icon-md text-indigo-600"></i>
+                    </div>
+                    <h3 class="font-bold text-gray-900">Recent Activity</h3>
+                    <p class="text-xs text-gray-500 mt-1">Records added in last 30/60/90 days.</p>
+                </button>
+            </div>
+
+            <div id="reportPreview" class="hidden bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+                <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-4 pb-4 border-b border-gray-100">
+                    <div>
+                        <h3 id="reportTitle" class="text-xl font-bold text-gray-900">Report</h3>
+                        <p id="reportMeta" class="text-xs text-gray-500 mt-1"></p>
+                    </div>
+                    <div class="flex gap-2">
+                        <button id="reportExportExcel" class="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg shadow-sm hover:bg-green-700 transition-colors font-medium text-sm">
+                            <i data-lucide="file-spreadsheet" class="icon-sm"></i> Excel
+                        </button>
+                        <button id="reportExportPDF" class="flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-lg shadow-sm hover:bg-red-700 transition-colors font-medium text-sm">
+                            <i data-lucide="file-text" class="icon-sm"></i> PDF
+                        </button>
+                        <button id="reportPrintBtn" class="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg shadow-sm hover:bg-blue-700 transition-colors font-medium text-sm">
+                            <i data-lucide="printer" class="icon-sm"></i> Print
+                        </button>
+                    </div>
+                </div>
+                <div id="reportTableWrap" class="overflow-x-auto"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Add/Edit Cow Modal -->
+    <div id="cowModal" class="hidden fixed inset-0 z-40 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4 pt-4 pb-20 text-center sm:block sm:p-0">
+            <div class="modal-backdrop fixed inset-0 transition-opacity"></div>
+            <div class="inline-block align-bottom bg-white rounded-xl text-left overflow-hidden shadow-xl transform transition-all sm:my-8 sm:align-middle sm:max-w-3xl sm:w-full">
+                <form id="cowForm" class="p-6 sm:p-8">
+                    <div class="flex justify-between items-center mb-6">
+                        <h3 id="modalTitle" class="text-2xl font-bold text-gray-900">Add New Cow</h3>
+                        <button type="button" id="closeModalButton" class="text-gray-400 hover:text-gray-500">
+                            <i data-lucide="x" class="icon-lg"></i>
+                        </button>
+                    </div>
+                    
+                    <input type="hidden" id="cowId">
+                    <!-- Auto-generated ID display (readonly) -->
+                    <div class="mb-6 bg-blue-50 p-3 rounded-lg border border-blue-100 flex items-center justify-between">
+                        <span class="text-sm text-blue-700 font-medium">System ID:</span>
+                        <span id="displaySystemId" class="font-mono font-bold text-blue-900">Auto-generated</span>
+                    </div>
+
+                    <div class="space-y-6">
+                        <!-- Animal Details -->
+                        <fieldset class="border border-gray-200 rounded-xl p-4 bg-gray-50/50">
+                            <legend class="text-sm font-bold text-indigo-600 px-2 uppercase tracking-wide">Animal Data</legend>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-2">
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Name*</label>
+                                    <input type="text" id="name" required class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Chip No.</label>
+                                    <input type="text" id="chipNumber" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Status*</label>
+                                    <select id="status" required class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                        <option>Alive</option>
+                                        <option>Deceased</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Rescue Date</label>
+                                    <input type="date" id="rescueDate" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Gender</label>
+                                    <select id="gender" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                        <option>Female</option>
+                                        <option>Male</option>
+                                        <option>Unknown</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Color</label>
+                                    <input type="text" id="color" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Type</label>
+                                    <input type="text" id="type" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Price</label>
+                                    <input type="number" id="price" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Last Visit</label>
+                                    <input type="date" id="lastVisited" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div class="sm:col-span-3">
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Initial Condition</label>
+                                    <input type="text" id="condition" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div class="sm:col-span-3">
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Remarks</label>
+                                    <textarea id="remarks" rows="2" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm"></textarea>
+                                </div>
+                            </div>
+                        </fieldset>
+
+                        <!-- Baby Details -->
+                        <div id="hasBabyContainer" class="flex items-center gap-2 mb-2 bg-indigo-50 p-3 rounded-lg border border-indigo-100">
+                            <input type="checkbox" id="hasBaby" class="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300">
+                            <label for="hasBaby" class="text-sm font-medium text-indigo-900 cursor-pointer">This cow has a baby/calf</label>
+                        </div>
+
+                        <fieldset id="babySection" class="hidden border border-gray-200 rounded-xl p-4 bg-indigo-50/50">
+                            <legend class="text-sm font-bold text-indigo-600 px-2 uppercase tracking-wide">Baby/Calf Data</legend>
+                            <p class="text-xs text-indigo-500 mb-4">A separate record will be created for the baby inheriting owner and rescue details.</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Baby Name*</label>
+                                    <input type="text" id="babyName" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Gender</label>
+                                    <select id="babyGender" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                        <option>Female</option>
+                                        <option>Male</option>
+                                        <option>Unknown</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Color</label>
+                                    <input type="text" id="babyColor" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm">
+                                </div>
+                                <div class="sm:col-span-3">
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Baby Remarks</label>
+                                    <textarea id="babyRemarks" rows="2" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-indigo-500 focus:border-indigo-500 text-sm"></textarea>
+                                </div>
+                            </div>
+                        </fieldset>
+
+                        <!-- Owner Details -->
+                        <fieldset class="border border-gray-200 rounded-xl p-4 bg-orange-50/50">
+                            <legend class="text-sm font-bold text-orange-600 px-2 uppercase tracking-wide">Owner Data</legend>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-2">
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Agreement No.</label>
+                                    <input type="text" id="agreementNumber" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Name</label>
+                                    <input type="text" id="custodianName" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Contact</label>
+                                    <input type="text" id="custodianContact" placeholder="077xxxxxxx" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">NIC</label>
+                                    <input type="text" id="custodianNic" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                                </div>
+                                <div class="sm:col-span-2">
+                                    <label class="block text-xs font-medium text-gray-500 mb-1">Address</label>
+                                    <input type="text" id="custodianAddress" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                                </div>
+                            </div>
+                        </fieldset>
+                    </div>
+
+                    <div class="mt-8 flex flex-col sm:flex-row-reverse sm:gap-3">
+                        <button type="submit" id="saveCowButton" class="w-full sm:w-auto inline-flex justify-center rounded-lg border border-transparent shadow-sm px-6 py-2.5 bg-indigo-600 text-sm font-bold text-white hover:bg-indigo-700 focus:outline-none transition-colors">
+                            Save Record
+                        </button>
+                        <button type="button" id="deleteCowButton" class="hidden w-full sm:w-auto mt-3 sm:mt-0 inline-flex justify-center rounded-lg border border-red-200 shadow-sm px-6 py-2.5 bg-red-50 text-sm font-bold text-red-700 hover:bg-red-100 focus:outline-none transition-colors">
+                            Delete
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- EDIT OWNER MODAL -->
+    <div id="ownerModal" class="hidden fixed inset-0 z-40 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4 text-center">
+            <div class="modal-backdrop fixed inset-0 transition-opacity"></div>
+            <div class="inline-block align-bottom bg-white rounded-xl text-left overflow-hidden shadow-xl transform transition-all sm:max-w-lg sm:w-full p-6">
+                <div class="flex justify-between items-center mb-6">
+                    <h3 class="text-2xl font-bold text-gray-900">Edit Owner</h3>
+                    <button type="button" id="closeOwnerModalButton" class="text-gray-400 hover:text-gray-500">
+                        <i data-lucide="x" class="icon-lg"></i>
+                    </button>
+                </div>
+                
+                <div class="bg-blue-50 p-4 rounded-lg border border-blue-100 mb-6">
+                    <p class="text-sm text-blue-800">
+                        <span class="font-bold">Note:</span> Changing these details will automatically update records for <span id="ownerEditCount" class="font-bold">0</span> cow(s).
+                    </p>
+                </div>
+
+                <form id="ownerForm">
+                    <input type="hidden" id="oldOwnerName">
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Owner Name (Key)*</label>
+                            <input type="text" id="editOwnerName" required class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Contact</label>
+                            <input type="text" id="editOwnerContact" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">NIC</label>
+                            <input type="text" id="editOwnerNic" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-gray-500 mb-1">Address</label>
+                            <input type="text" id="editOwnerAddress" class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-orange-500 focus:border-orange-500 text-sm">
+                        </div>
+                    </div>
+                    <div class="mt-8 flex justify-end gap-3">
+                        <button type="button" id="cancelOwnerEdit" class="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50">Cancel</button>
+                        <button type="submit" class="px-6 py-2 bg-orange-600 text-white rounded-lg text-sm font-bold hover:bg-orange-700">Update All Records</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Chip Search Modal -->
+    <div id="chipSearchModal" class="hidden fixed inset-0 z-40 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4 text-center">
+            <div class="modal-backdrop fixed inset-0 transition-opacity"></div>
+            <div class="inline-block align-bottom bg-white rounded-xl text-left overflow-hidden shadow-xl transform transition-all sm:max-w-sm sm:w-full p-6">
+                <form id="chipSearchForm">
+                    <h3 class="text-lg font-bold text-gray-900 mb-2">Scan Chip</h3>
+                    <p class="text-sm text-gray-500 mb-4">Enter the chip number to locate the profile.</p>
+                    <input type="text" id="chipSearchInput" required class="w-full border-gray-300 rounded-lg shadow-sm focus:ring-teal-500 focus:border-teal-500 mb-4 text-lg font-mono">
+                    <div class="flex justify-end gap-2">
+                        <button type="button" id="closeChipSearchModal" class="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200">Cancel</button>
+                        <button type="submit" class="px-4 py-2 bg-teal-600 text-white rounded-lg text-sm font-medium hover:bg-teal-700">Search</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- RFID Reader Connection Modal -->
+    <div id="readerModal" class="hidden fixed inset-0 z-40 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4 text-center">
+            <div class="modal-backdrop fixed inset-0 transition-opacity"></div>
+            <div class="inline-block align-bottom bg-white rounded-xl text-left overflow-hidden shadow-xl transform transition-all sm:max-w-md sm:w-full p-6">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-xl font-bold text-gray-900">Connect RFID Reader</h3>
+                    <button type="button" id="closeReaderModalButton" class="text-gray-400 hover:text-gray-500">
+                        <i data-lucide="x" class="icon-lg"></i>
+                    </button>
+                </div>
+
+                <p class="text-sm text-gray-500 mb-4">
+                    Pick your reader type. Once paired, scanned chips auto-open the matching profile.
+                </p>
+
+                <div class="space-y-3">
+                    <button id="modeKeyboardButton" class="w-full flex items-center gap-3 p-4 border border-gray-200 rounded-lg hover:border-teal-500 hover:bg-teal-50 transition-colors text-left">
+                        <div class="h-10 w-10 bg-gray-100 rounded-full flex items-center justify-center">
+                            <i data-lucide="keyboard" class="icon-md text-gray-600"></i>
+                        </div>
+                        <div class="flex-1">
+                            <div class="font-bold text-gray-900">Keyboard Mode</div>
+                            <div class="text-xs text-gray-500">USB/BT reader that types like a keyboard. Always on by default.</div>
+                        </div>
+                        <span id="modeKeyboardStatus" class="text-xs font-bold text-green-600">ACTIVE</span>
+                    </button>
+
+                    <button id="modeBluetoothButton" class="w-full flex items-center gap-3 p-4 border border-gray-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 transition-colors text-left">
+                        <div class="h-10 w-10 bg-blue-100 rounded-full flex items-center justify-center">
+                            <i data-lucide="bluetooth" class="icon-md text-blue-600"></i>
+                        </div>
+                        <div class="flex-1">
+                            <div class="font-bold text-gray-900">Bluetooth Reader</div>
+                            <div class="text-xs text-gray-500">Pair a BLE RFID reader (Nordic UART).</div>
+                        </div>
+                        <span id="modeBluetoothStatus" class="text-xs font-bold text-gray-400">NOT CONNECTED</span>
+                    </button>
+
+                    <button id="modeSerialButton" class="w-full flex items-center gap-3 p-4 border border-gray-200 rounded-lg hover:border-purple-500 hover:bg-purple-50 transition-colors text-left">
+                        <div class="h-10 w-10 bg-purple-100 rounded-full flex items-center justify-center">
+                            <i data-lucide="usb" class="icon-md text-purple-600"></i>
+                        </div>
+                        <div class="flex-1">
+                            <div class="font-bold text-gray-900">USB / Serial Reader</div>
+                            <div class="text-xs text-gray-500">Connect via Web Serial (Chrome/Edge desktop).</div>
+                        </div>
+                        <span id="modeSerialStatus" class="text-xs font-bold text-gray-400">NOT CONNECTED</span>
+                    </button>
+                </div>
+
+                <div class="mt-6 p-3 bg-gray-50 rounded-lg border border-gray-200">
+                    <p class="text-xs text-gray-600">
+                        <span class="font-bold">Tip:</span> Cheapest path is a keyboard-emulating reader (~$30). Plug & scan, no pairing.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirmation Modal -->
+    <div id="confirmModal" class="hidden fixed inset-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="modal-backdrop fixed inset-0 transition-opacity"></div>
+            <div class="inline-block bg-white rounded-xl shadow-xl transform transition-all sm:max-w-md sm:w-full p-6">
+                <div class="flex items-start gap-4">
+                    <div class="flex-shrink-0 flex items-center justify-center h-12 w-12 rounded-full bg-red-100">
+                        <i data-lucide="alert-triangle" class="text-red-600 icon-md"></i>
+                    </div>
+                    <div>
+                        <h3 id="confirmTitle" class="text-lg font-bold text-gray-900">Confirm Action</h3>
+                        <p id="confirmMessage" class="text-sm text-gray-500 mt-2">Are you sure you want to proceed?</p>
+                    </div>
+                </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button id="cancelConfirmButton" class="px-4 py-2 bg-white border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50">Cancel</button>
+                    <button id="confirmButton" class="px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700">Confirm</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden fixed bottom-6 right-6 z-50 animate-bounce-in">
+        <div id="toastContent" class="flex items-center gap-3 px-5 py-3 rounded-xl shadow-xl text-white font-medium">
+            <i id="toastIcon" data-lucide="check-circle" class="icon-sm"></i>
+            <span id="toastMessage">Success</span>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, getDoc, addDoc, updateDoc, deleteDoc, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getStorage, ref, uploadBytesResumable, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
+
+        // --- CONFIG & GLOBALS ---
+        const COW_COLLECTION_NAME = 'cows';
+        let app, auth, db, storage;
+        let globalCows = [];
+        let filteredCows = [];
+        let currentFilter = "all"; // all, Alive, Deceased
+        let currentView = "cows"; // cows, owners
+        let currentCowDoc = null;
+        let cowCollectionRef = null;
+        let unsubscribeCows = null;
+        let confirmCallback = null;
+
+        const $ = document.getElementById.bind(document);
+
+        // --- INIT ---
+        async function init() {
+            try {
+                let firebaseConfig;
+                let appId;
+
+                if (typeof __firebase_config !== 'undefined') {
+                    firebaseConfig = JSON.parse(__firebase_config);
+                    appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+                    console.log("Running in Integrated Environment");
+                    $('envInfo').textContent = "Secure Environment";
+                } else {
+                    firebaseConfig = {
+                        apiKey: "AIzaSyBXNBc_7ny-qOG-TBK9DtQr1nZHNdkr_TI",
+                        authDomain: "baw-baw-4b41b.firebaseapp.com",
+                        projectId: "baw-baw-4b41b",
+                        storageBucket: "baw-baw-4b41b.firebasestorage.app",
+                        messagingSenderId: "922917528145",
+                        appId: "1:922917528145:web:6b5067cefd1e80b6030e70"
+                    };
+                    appId = null; 
+                    console.log("Running in Local Environment");
+                    $('envInfo').textContent = "Local/Public Environment";
+                }
+                
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                storage = getStorage(app);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        $('authStatus').innerHTML = `<span class="text-green-500 font-mono">● Connected</span>`;
+                        
+                        if (appId) {
+                            cowCollectionRef = collection(db, 'artifacts', appId, 'public', 'data', COW_COLLECTION_NAME);
+                        } else {
+                            cowCollectionRef = collection(db, COW_COLLECTION_NAME);
+                        }
+                        
+                        attachListener();
+                    } else {
+                        $('authStatus').textContent = "Disconnected";
+                    }
+                });
+            } catch (e) {
+                console.error(e);
+                showError("Connection Error: " + e.message);
+                $('loadingIndicator').innerHTML = `<p class="text-red-500">Failed to connect. Try refreshing.</p>`;
+            }
+        }
+
+        function attachListener() {
+            if (unsubscribeCows) unsubscribeCows();
+            unsubscribeCows = onSnapshot(cowCollectionRef, (snap) => {
+                globalCows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                // Sort: Status (Alive first), then ID desc
+                globalCows.sort((a, b) => {
+                    if (a.status === b.status) return (b.bawCowId || '').localeCompare(a.bawCowId || '');
+                    return a.status === 'Alive' ? -1 : 1;
+                });
+                
+                populateYearFilter();
+                updateStats();
+                applyFilterAndSearch();
+                
+                $('loadingIndicator').classList.add('hidden');
+                $('mainDashboard').classList.remove('hidden');
+            }, (err) => showError("Sync Error: " + err.message));
+        }
+
+        // --- LOGIC: ID GENERATION ---
+        function generateNextId(cows) {
+            let maxNum = 0;
+            cows.forEach(c => {
+                if (c.bawCowId && c.bawCowId.startsWith('BawCow')) {
+                    const num = parseInt(c.bawCowId.replace('BawCow', ''), 10);
+                    if (!isNaN(num) && num > maxNum) maxNum = num;
+                }
+            });
+            return `BawCow${String(maxNum + 1).padStart(4, '0')}`;
+        }
+
+        // --- VIEW LOGIC ---
+        function updateStats() {
+            const active = globalCows.filter(c => !c.archived);
+            $('statTotal').textContent = active.length;
+            $('statAlive').textContent = active.filter(c => c.status === 'Alive').length;
+            $('statDeceased').textContent = active.filter(c => c.status === 'Deceased').length;
+
+            const owners = new Set(active.map(c => c.custodian?.name?.trim()).filter(Boolean));
+            $('statOwners').textContent = owners.size;
+
+            const archivedCount = globalCows.filter(c => c.archived).length;
+            const archivedEl = $('archivedCount');
+            if (archivedEl) archivedEl.textContent = archivedCount;
+        }
+
+        function populateYearFilter() {
+            const years = new Set();
+            globalCows.forEach(c => {
+                if (c.rescueDate) {
+                    const y = c.rescueDate.split('-')[0];
+                    if(y && y.length === 4) years.add(y);
+                }
+            });
+            
+            const sortedYears = Array.from(years).sort().reverse();
+            const sel = $('filterYear');
+            const currentVal = sel.value;
+            
+            sel.innerHTML = '<option value="all">Year (All)</option>';
+            sortedYears.forEach(y => {
+                const opt = document.createElement('option');
+                opt.value = y;
+                opt.textContent = y;
+                sel.appendChild(opt);
+            });
+            
+            // Restore selection if possible
+            if (sortedYears.includes(currentVal)) {
+                sel.value = currentVal;
+            }
+        }
+
+        function applyFilterAndSearch() {
+            const term = $('searchInput').value.toLowerCase();
+            const yearFilter = $('filterYear').value;
+            const monthFilter = $('filterMonth').value;
+            const showArchived = $('showArchivedToggle')?.checked || false;
+
+            filteredCows = globalCows.filter(c => {
+                const isArchived = !!c.archived;
+                const archiveMatch = showArchived || !isArchived;
+                const statusMatch = currentFilter === 'all' || c.status === currentFilter;
+                const searchMatch = !term ||
+                    (c.name||'').toLowerCase().includes(term) ||
+                    (c.bawCowId||'').toLowerCase().includes(term) ||
+                    (c.chipNumber||'').toLowerCase().includes(term) ||
+                    (c.custodian?.name||'').toLowerCase().includes(term);
+
+                let dateMatch = true;
+                if (yearFilter !== 'all' || monthFilter !== 'all') {
+                    if (!c.rescueDate) {
+                        dateMatch = false;
+                    } else {
+                        const [y, m, d] = c.rescueDate.split('-');
+                        const yearMatches = yearFilter === 'all' || y === yearFilter;
+                        const monthMatches = monthFilter === 'all' || parseInt(m).toString() === monthFilter;
+                        dateMatch = yearMatches && monthMatches;
+                    }
+                }
+
+                return archiveMatch && statusMatch && searchMatch && dateMatch;
+            });
+
+            const sortMode = $('sortCows')?.value || 'default';
+            if (sortMode !== 'default') {
+                const direction = sortMode.endsWith('Desc') ? -1 : 1;
+                const field = sortMode.replace(/(Asc|Desc)$/, '');
+                filteredCows.sort((a, b) => {
+                    const aValue = field === 'rescueDate' ? (a.rescueDate || '')
+                        : field === 'id' ? (a.bawCowId || '')
+                        : (a.name || '');
+                    const bValue = field === 'rescueDate' ? (b.rescueDate || '')
+                        : field === 'id' ? (b.bawCowId || '')
+                        : (b.name || '');
+
+                    if (!aValue && bValue) return 1;
+                    if (aValue && !bValue) return -1;
+                    return String(aValue).localeCompare(String(bValue), undefined, {
+                        numeric: field === 'id',
+                        sensitivity: 'base'
+                    }) * direction;
+                });
+            }
+
+            if (currentView === 'cows') {
+                renderCowList();
+                $('cowListView').classList.remove('hidden');
+                $('ownerListView').classList.add('hidden');
+                $('viewCowsBtn').classList.add('active-view', 'bg-white', 'shadow-sm');
+                $('viewCowsBtn').classList.remove('text-gray-500');
+                $('viewOwnersBtn').classList.remove('active-view', 'bg-white', 'shadow-sm');
+                $('viewOwnersBtn').classList.add('text-gray-500');
+            } else {
+                renderOwnerList(filteredCows);
+                $('cowListView').classList.add('hidden');
+                $('ownerListView').classList.remove('hidden');
+                $('viewOwnersBtn').classList.add('active-view', 'bg-white', 'shadow-sm');
+                $('viewOwnersBtn').classList.remove('text-gray-500');
+                $('viewCowsBtn').classList.remove('active-view', 'bg-white', 'shadow-sm');
+                $('viewCowsBtn').classList.add('text-gray-500');
+            }
+
+            if (filteredCows.length === 0) $('noResults').classList.remove('hidden');
+            else $('noResults').classList.add('hidden');
+        }
+
+        // --- RENDERERS ---
+        function renderCowList() {
+            const container = $('cowList');
+            container.innerHTML = '';
+
+            filteredCows.forEach(cow => {
+                const el = document.createElement('div');
+                const isArchived = !!cow.archived;
+                const isSelected = selectedIds.has(cow.id);
+                el.className = (isArchived
+                    ? "bg-gray-50 rounded-xl shadow-sm overflow-hidden hover:shadow-lg transition-all duration-300 cursor-pointer group border border-gray-300 opacity-60"
+                    : "bg-white rounded-xl shadow-sm overflow-hidden hover:shadow-lg transition-all duration-300 cursor-pointer group border border-gray-100")
+                    + (isSelected ? " ring-2 ring-indigo-500 ring-offset-2" : "");
+
+                const img = cow.imageUrl || `https://placehold.co/400x300/f3f4f6/9ca3af?text=${encodeURIComponent(cow.bawCowId||'?')}`;
+                const isAlive = cow.status === 'Alive';
+                const badgeClass = isAlive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-600';
+
+                el.innerHTML = `
+                    <div class="relative h-48 overflow-hidden">
+                        <img src="${img}" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onerror="this.src='https://placehold.co/400x300/f3f4f6/9ca3af?text=No+Image'">
+                        <div class="absolute top-2 left-2">
+                            <input type="checkbox" class="cow-select-checkbox w-5 h-5 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer" data-id="${cow.id}" ${isSelected ? 'checked' : ''}>
+                        </div>
+                        <div class="absolute top-2 right-2 flex flex-col gap-1 items-end">
+                            <span class="px-2 py-1 rounded-md text-xs font-bold ${badgeClass} shadow-sm backdrop-blur-sm bg-opacity-90">${cow.status}</span>
+                            ${isArchived ? '<span class="px-2 py-1 rounded-md text-xs font-bold bg-gray-700 text-white shadow-sm">ARCHIVED</span>' : ''}
+                        </div>
+                        <div class="absolute bottom-0 left-0 w-full bg-gradient-to-t from-black/60 to-transparent p-3">
+                            <p class="text-white text-xs font-medium opacity-90">${cow.name || 'Unnamed'}</p>
+                        </div>
+                    </div>
+                    <div class="p-4">
+                        <h3 class="text-xl font-bold text-gray-900 truncate font-mono">${cow.bawCowId || 'Generating ID...'}</h3>
+                        <div class="flex items-center gap-2 mt-2 text-sm text-gray-500">
+                            <i data-lucide="user" class="icon-sm"></i>
+                            <span class="truncate">${cow.custodian?.name || 'Unknown Owner'}</span>
+                        </div>
+                        <div class="flex items-center gap-2 mt-1 text-sm text-gray-400">
+                             <i data-lucide="calendar" class="icon-sm"></i>
+                             <span class="truncate">${cow.rescueDate || 'No Date'}</span>
+                        </div>
+                    </div>
+                `;
+                el.onclick = (e) => {
+                    if (e.target.classList.contains('cow-select-checkbox')) return;
+                    openProfile(cow.id);
+                };
+                container.appendChild(el);
+            });
+            lucide.createIcons();
+            document.querySelectorAll('.cow-select-checkbox').forEach(cb => {
+                cb.onclick = (e) => { e.stopPropagation(); toggleSelect(cb.dataset.id, cb.checked); };
+            });
+            updateBulkBar();
+        }
+
+        function renderOwnerList(cowsSource) {
+            const container = $('ownerList');
+            container.innerHTML = '';
+
+            // Group By Owner
+            const ownersMap = {};
+            cowsSource.forEach(c => {
+                const name = c.custodian?.name?.trim() || 'Unknown';
+                if (!ownersMap[name]) {
+                    ownersMap[name] = {
+                        name,
+                        contact: c.custodian?.contact || '',
+                        nic: c.custodian?.nic || '',
+                        address: c.custodian?.address || '',
+                        count: 0,
+                        cows: []
+                    };
+                }
+                ownersMap[name].count++;
+                ownersMap[name].cows.push(c);
+            });
+
+            Object.values(ownersMap).forEach(owner => {
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-xl shadow-sm p-5 border border-gray-100 hover:border-indigo-200 transition-all relative group";
+                
+                // Format Phone
+                let phone = owner.contact.replace(/\D/g,'');
+                if (phone.startsWith('0')) phone = '94' + phone.substring(1);
+                const waLink = `https://wa.me/${phone}`;
+                const callLink = `tel:${owner.contact}`;
+
+                card.innerHTML = `
+                    <div class="flex items-start justify-between mb-4">
+                        <div class="h-12 w-12 bg-orange-100 rounded-full flex items-center justify-center text-orange-600 font-bold text-xl">
+                            ${owner.name[0].toUpperCase()}
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="px-3 py-1 bg-indigo-50 text-indigo-700 rounded-full text-xs font-bold">
+                                ${owner.count} Cows
+                            </span>
+                            <button class="edit-owner-btn p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-md transition-colors" title="Edit Owner Details">
+                                <i data-lucide="edit-2" class="icon-sm"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <h3 class="text-lg font-bold text-gray-900 mb-1 cursor-pointer hover:text-indigo-600 transition-colors owner-name-link">${owner.name}</h3>
+                    <p class="text-sm text-gray-500 mb-4 h-10 overflow-hidden text-ellipsis">${owner.address || 'No Address'}</p>
+                    
+                    <div class="grid grid-cols-2 gap-3 mt-auto">
+                        <a href="${callLink}" class="flex items-center justify-center gap-2 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-50">
+                            <i data-lucide="phone" class="icon-sm"></i> Call
+                        </a>
+                        <a href="${waLink}" target="_blank" class="flex items-center justify-center gap-2 py-2 bg-green-50 border border-green-100 rounded-lg text-sm font-medium text-green-700 hover:bg-green-100">
+                            <i data-lucide="message-circle" class="icon-sm"></i> WhatsApp
+                        </a>
+                    </div>
+                `;
+                
+                // Setup edit button
+                card.querySelector('.edit-owner-btn').onclick = (e) => {
+                    e.stopPropagation();
+                    openOwnerModal(owner);
+                };
+
+                // Filter click
+                card.querySelector('.owner-name-link').onclick = () => {
+                    $('searchInput').value = owner.name;
+                    currentView = 'cows';
+                    applyFilterAndSearch();
+                };
+
+                container.appendChild(card);
+            });
+            lucide.createIcons();
+        }
+
+        // --- OWNER EDIT LOGIC ---
+        function openOwnerModal(owner) {
+            $('oldOwnerName').value = owner.name;
+            $('editOwnerName').value = owner.name;
+            $('editOwnerContact').value = owner.contact;
+            $('editOwnerNic').value = owner.nic;
+            $('editOwnerAddress').value = owner.address;
+            $('ownerEditCount').textContent = owner.count;
+            
+            $('ownerModal').classList.remove('hidden');
+        }
+
+        async function handleOwnerSave(e) {
+            e.preventDefault();
+            const oldName = $('oldOwnerName').value;
+            const newName = $('editOwnerName').value.trim();
+            const newContact = $('editOwnerContact').value.trim();
+            const newNic = $('editOwnerNic').value.trim();
+            const newAddress = $('editOwnerAddress').value.trim();
+
+            if (!newName) return showError("Owner Name is required");
+
+            // Find all cows associated with the old owner name
+            const cowsToUpdate = globalCows.filter(c => c.custodian?.name === oldName);
+
+            if (cowsToUpdate.length === 0) {
+                $('ownerModal').classList.add('hidden');
+                return showError("No records found to update.");
+            }
+
+            try {
+                const batch = writeBatch(db);
+                
+                cowsToUpdate.forEach(cow => {
+                    const docRef = doc(cowCollectionRef, cow.id);
+                    batch.update(docRef, {
+                        'custodian.name': newName,
+                        'custodian.contact': newContact,
+                        'custodian.nic': newNic,
+                        'custodian.address': newAddress
+                    });
+                });
+
+                await batch.commit();
+                showToast(`Updated ${cowsToUpdate.length} records successfully`);
+                $('ownerModal').classList.add('hidden');
+            } catch (err) {
+                console.error("Batch update failed:", err);
+                showError("Update failed: " + err.message);
+            }
+        }
+
+        // --- PROFILE LOGIC ---
+        async function openProfile(id) {
+            const docRef = doc(cowCollectionRef, id);
+            const snap = await getDoc(docRef);
+            if (!snap.exists()) return showError("Cow not found");
+
+            currentCowDoc = snap;
+            const data = { id: snap.id, ...snap.data() };
+
+            $('profileMainId').textContent = data.bawCowId || 'Pending ID';
+            $('profileSecondaryName').textContent = data.name || 'Unnamed';
+
+            $('profileStatus').textContent = data.status;
+            $('profileStatus').className = `px-4 py-1 rounded-full text-lg font-bold shadow-sm bg-white ${data.status === 'Alive' ? 'text-green-600 ring-1 ring-green-100' : 'text-gray-500 ring-1 ring-gray-200'}`;
+
+            const archivedBadge = $('profileArchivedBadge');
+            const archiveLabel = $('archiveButtonLabel');
+            if (data.archived) {
+                archivedBadge.classList.remove('hidden');
+                if (archiveLabel) archiveLabel.textContent = 'Unarchive';
+            } else {
+                archivedBadge.classList.add('hidden');
+                if (archiveLabel) archiveLabel.textContent = 'Archive';
+            }
+
+            $('profileImage').src = data.imageUrl || 'https://placehold.co/400x400/f3f4f6/9ca3af?text=No+Image';
+
+            const map = {
+                chipNumber: data.chipNumber,
+                rescueDate: data.rescueDate,
+                type: data.type,
+                gender: data.gender,
+                color: data.color,
+                price: data.price,
+                condition: data.condition,
+                remarks: data.remarks,
+                lastVisited: data.lastVisited,
+                agreementNumber: data.agreementNumber,
+                custodianName: data.custodian?.name,
+                custodianNic: data.custodian?.nic,
+                custodianContact: data.custodian?.contact,
+                custodianAddress: data.custodian?.address
+            };
+            for (const [k, v] of Object.entries(map)) {
+                const el = $(`field_${k}`);
+                if(el) el.querySelector('span').textContent = v || '—';
+            }
+
+            // Handle Mother/Baby display links
+            if (data.motherId) {
+                const mField = $('field_motherId');
+                mField.classList.remove('hidden');
+
+                const motherCow = globalCows.find(c => c.id === data.motherId);
+                mField.querySelector('span span').textContent = motherCow ? motherCow.bawCowId : 'Unknown Profile';
+                mField.onclick = () => openProfile(data.motherId);
+            } else {
+                $('field_motherId').classList.add('hidden');
+                $('field_motherId').onclick = null;
+            }
+
+            if (data.babyId) {
+                const bField = $('field_babyId');
+                bField.classList.remove('hidden');
+
+                const babyCow = globalCows.find(c => c.id === data.babyId);
+                bField.querySelector('span span').textContent = babyCow ? babyCow.bawCowId : 'Unknown Profile';
+                bField.onclick = () => openProfile(data.babyId);
+            } else {
+                $('field_babyId').classList.add('hidden');
+                $('field_babyId').onclick = null;
+            }
+
+            const contact = data.custodian?.contact || '';
+            const name = data.custodian?.name || 'Owner';
+            $('displayCustodianName').textContent = name;
+            $('displayCustodianAddress').textContent = data.custodian?.address || '';
+
+            let phone = contact.replace(/\D/g,'');
+            if (phone.startsWith('0')) phone = '94' + phone.substring(1);
+            
+            $('btnWhatsapp').href = phone ? `https://wa.me/${phone}` : '#';
+            $('btnCall').href = contact ? `tel:${contact}` : '#';
+            
+            if(!contact) {
+                $('btnWhatsapp').classList.add('opacity-50', 'pointer-events-none');
+                $('btnCall').classList.add('opacity-50', 'pointer-events-none');
+            } else {
+                $('btnWhatsapp').classList.remove('opacity-50', 'pointer-events-none');
+                $('btnCall').classList.remove('opacity-50', 'pointer-events-none');
+            }
+
+            $('imageUpload').value = '';
+            $('imageUploadButton').classList.add('hidden');
+            $('uploadProgress').classList.add('hidden');
+
+            $('mainDashboard').classList.add('hidden');
+            $('profileView').classList.remove('hidden');
+            window.scrollTo(0,0);
+        }
+
+        // --- FORM HANDLING ---
+        function openModal(mode = 'add', data = null) {
+            $('cowForm').reset();
+            $('cowId').value = '';
+            $('displaySystemId').textContent = 'Auto-generated';
+            
+            // Reset baby section
+            $('hasBaby').checked = false;
+            $('babySection').classList.add('hidden');
+            $('hasBabyContainer').classList.remove('hidden');
+
+            if (mode === 'edit' && data) {
+                $('hasBabyContainer').classList.add('hidden'); // Cannot add baby from edit screen currently
+                $('modalTitle').textContent = 'Edit Cow';
+                $('deleteCowButton').classList.remove('hidden');
+                $('cowId').value = data.id;
+                $('displaySystemId').textContent = data.bawCowId || 'Missing ID';
+                
+                const fields = ['name','chipNumber','status','rescueDate','gender','color','type','price','lastVisited','condition','remarks','agreementNumber'];
+                fields.forEach(f => $(f).value = data[f] || '');
+                
+                if(data.custodian) {
+                    $('custodianName').value = data.custodian.name || '';
+                    $('custodianContact').value = data.custodian.contact || '';
+                    $('custodianNic').value = data.custodian.nic || '';
+                    $('custodianAddress').value = data.custodian.address || '';
+                }
+            } else {
+                $('modalTitle').textContent = 'Add New Cow';
+                $('deleteCowButton').classList.add('hidden');
+                $('displaySystemId').textContent = generateNextId(globalCows);
+            }
+            $('cowModal').classList.remove('hidden');
+        }
+
+        async function handleSave(e) {
+            e.preventDefault();
+            const id = $('cowId').value;
+            
+            const payload = {
+                name: $('name').value,
+                chipNumber: $('chipNumber').value,
+                status: $('status').value,
+                rescueDate: $('rescueDate').value,
+                gender: $('gender').value,
+                color: $('color').value,
+                type: $('type').value,
+                price: $('price').value,
+                lastVisited: $('lastVisited').value,
+                condition: $('condition').value,
+                remarks: $('remarks').value,
+                agreementNumber: $('agreementNumber').value,
+                custodian: {
+                    name: $('custodianName').value,
+                    contact: $('custodianContact').value,
+                    nic: $('custodianNic').value,
+                    address: $('custodianAddress').value
+                },
+                updatedAt: new Date().toISOString()
+            };
+
+            try {
+                if (id) {
+                    const existing = globalCows.find(c => c.id === id);
+                    if (existing) {
+                        payload.imageUrl = existing.imageUrl || null;
+                        payload.createdAt = existing.createdAt || new Date().toISOString();
+                        payload.bawCowId = existing.bawCowId || generateNextId(globalCows);
+                    }
+                    await updateDoc(doc(cowCollectionRef, id), payload);
+                    showToast("Updated successfully");
+                    if(currentCowDoc?.id === id) openProfile(id);
+                } else {
+                    payload.createdAt = new Date().toISOString();
+
+                    const hasBaby = $('hasBaby').checked;
+                    if (hasBaby) {
+                        // Batch write required for mother and baby
+                        const batch = writeBatch(db);
+
+                        const motherRef = doc(cowCollectionRef);
+                        const babyRef = doc(cowCollectionRef);
+
+                        payload.bawCowId = generateNextId(globalCows);
+                        payload.babyId = babyRef.id;
+
+                        // Fake a larger globalCows to ensure next ID is strictly greater for the baby
+                        const mockCows = [...globalCows, {bawCowId: payload.bawCowId}];
+
+                        const babyPayload = {
+                            ...payload, // Inherit base details like owner, rescue date, type, etc.
+                            name: $('babyName').value || 'Unnamed Baby',
+                            gender: $('babyGender').value,
+                            color: $('babyColor').value,
+                            remarks: $('babyRemarks').value,
+                            chipNumber: '',
+                            price: '',
+                            motherId: motherRef.id,
+                            babyId: null, // Clear the babyId from the inherited payload
+                            bawCowId: generateNextId(mockCows)
+                        };
+
+                        batch.set(motherRef, payload);
+                        batch.set(babyRef, babyPayload);
+
+                        await batch.commit();
+                        showToast(`Created ${payload.bawCowId} & Baby ${babyPayload.bawCowId}`);
+                    } else {
+                        payload.bawCowId = generateNextId(globalCows);
+                        await addDoc(cowCollectionRef, payload);
+                        showToast(`Created ${payload.bawCowId}`);
+                    }
+                }
+                $('cowModal').classList.add('hidden');
+            } catch(e) { showError(e.message); }
+        }
+
+        // --- BATCH ACTIONS ---
+
+        // --- IMPORT LOGIC ---
+        function handleImport(e) {
+            const file = e.target.files[0];
+            if(!file) return;
+
+            Papa.parse(file, {
+                header: false,
+                skipEmptyLines: true,
+                complete: (res) => {
+                    $('importCsvInput').value = null;
+                    try {
+                        const rows = parseLegacyCSV(res.data);
+                        if (rows.length === 0) return showError("No data found");
+                        
+                        showConfirm("Import Data", `Found ${rows.length} records. Import now?`, async () => {
+                            const batch = writeBatch(db);
+                            let currentMaxIdNum = 0;
+                            globalCows.forEach(c => {
+                                if(c.bawCowId?.startsWith('BawCow')) {
+                                    const n = parseInt(c.bawCowId.replace('BawCow',''),10);
+                                    if(n > currentMaxIdNum) currentMaxIdNum = n;
+                                }
+                            });
+
+                            rows.forEach((cow, idx) => {
+                                const docRef = doc(cowCollectionRef);
+                                const nextNum = currentMaxIdNum + idx + 1;
+                                cow.bawCowId = `BawCow${String(nextNum).padStart(4,'0')}`;
+                                batch.set(docRef, cow);
+                            });
+                            
+                            await batch.commit();
+                            showToast(`Imported ${rows.length} cows`);
+                            $('confirmModal').classList.add('hidden');
+                        });
+                    } catch(err) { showError("CSV Error: " + err.message); }
+                }
+            });
+        }
+
+        function parseLegacyCSV(data) {
+            let headerIdx = -1;
+            let map = {};
+            const req = ['agreement number', 'type (ela/mee)'];
+            
+            for(let i=0; i<data.length; i++) {
+                const row = data[i].map(c => (c||'').toLowerCase().trim());
+                if (req.every(r => row.includes(r) || row.some(c => c.includes(r.split(' ')[0])))) {
+                    row.forEach((c, idx) => { if(c) map[c] = idx; });
+                    headerIdx = i;
+                    break;
+                }
+            }
+            if (headerIdx === -1) throw new Error("Header row missing (Agreement Number, Type, etc)");
+
+            const get = (row, key) => {
+                const k = Object.keys(map).find(mk => mk.includes(key));
+                return k ? (row[map[k]] || '').trim() : '';
+            }
+
+            const out = [];
+            let curAgr = '', curName='', curCon='', curNic='', curAddr='', curDate='';
+
+            for (let i = headerIdx+1; i<data.length; i++) {
+                const row = data[i];
+                const type = get(row, 'type');
+                const agr = get(row, 'agreement');
+                const rawName = get(row, 'custodian name'); 
+
+                // UPDATED LOGIC: Check for Name even if Agreement is missing
+                if (agr || rawName) {
+                    if (agr) curAgr = agr;
+                    if (rawName) curName = rawName; 
+                    
+                    const cContact = get(row, 'custodian contact');
+                    const cNic = get(row, 'custodian nic');
+                    const cAddr = get(row, 'custodian address');
+                    const cDate = get(row, 'rescue date');
+
+                    if (cContact) curCon = cContact;
+                    if (cNic) curNic = cNic;
+                    if (cAddr) curAddr = cAddr;
+                    if (cDate) curDate = cDate;
+                }
+
+                if (type || get(row, 'gender') || get(row, 'color')) {
+                    out.push({
+                        name: `Cow from ${curAgr || 'Import'}`,
+                        status: 'Alive',
+                        rescueDate: curDate,
+                        gender: get(row, 'gender') || 'Unknown',
+                        color: get(row, 'color'),
+                        type: type,
+                        remarks: get(row, 'remarks'),
+                        condition: get(row, 'initial condition'),
+                        chipNumber: get(row, 'chip number'),
+                        agreementNumber: curAgr,
+                        custodian: { name: curName, contact: curCon, nic: curNic, address: curAddr },
+                        createdAt: new Date().toISOString()
+                    });
+                }
+            }
+            return out;
+        }
+
+        // --- IMAGE UPLOAD ---
+        async function handleImageUpload() {
+            const file = $('imageUpload').files[0];
+            if(!file || !currentCowDoc) return;
+            
+            let path;
+            if (typeof __app_id !== 'undefined') {
+               path = `artifacts/${__app_id}/public/data/cows/images/${currentCowDoc.id}_${Date.now()}`;
+            } else {
+               path = `cow_images/${currentCowDoc.id}_${Date.now()}`;
+            }
+
+            const task = uploadBytesResumable(ref(storage, path), file);
+            
+            $('uploadProgress').classList.remove('hidden');
+            task.on('state_changed', 
+                (s) => $('uploadProgressBar').style.width = (s.bytesTransferred/s.totalBytes)*100+'%',
+                (e) => showError(e.message),
+                async () => {
+                    const url = await getDownloadURL(task.snapshot.ref);
+                    await updateDoc(doc(cowCollectionRef, currentCowDoc.id), { imageUrl: url });
+                    $('profileImage').src = url;
+                    $('imageUploadButton').classList.add('hidden');
+                    $('uploadProgress').classList.add('hidden');
+                    showToast("Photo updated");
+                }
+            );
+        }
+
+        // --- UI HELPERS ---
+        function showToast(msg, type='success') {
+            const el = $('toast');
+            const content = $('toastContent');
+            $('toastMessage').textContent = msg;
+            content.className = `flex items-center gap-3 px-5 py-3 rounded-xl shadow-xl text-white font-medium ${type==='error'?'bg-red-600':'bg-green-600'}`;
+            el.classList.remove('hidden');
+            setTimeout(() => el.classList.add('hidden'), 3000);
+        }
+        function showError(m) { showToast(m, 'error'); }
+        function showConfirm(t, m, cb) {
+            $('confirmTitle').textContent = t;
+            $('confirmMessage').textContent = m;
+            confirmCallback = cb;
+            $('confirmModal').classList.remove('hidden');
+        }
+
+        // --- RFID READER INTEGRATION ---
+        const rfidScanner = {
+            buffer: '',
+            lastCharTime: 0,
+            resetTimer: null,
+
+            feed(text) {
+                const now = Date.now();
+                if (now - this.lastCharTime > 200) this.buffer = '';
+                this.lastCharTime = now;
+                this.buffer += text;
+                clearTimeout(this.resetTimer);
+                this.resetTimer = setTimeout(() => {
+                    const chip = this.buffer.replace(/[\r\n\t\s]/g, '').trim();
+                    this.buffer = '';
+                    if (chip.length >= 8) this.handleScan(chip);
+                }, 60);
+            },
+
+            handleScan(chip) {
+                const cleanChip = chip.replace(/[^0-9]/g, '');
+                if (cleanChip.length < 8) return;
+                const found = globalCows.find(c => c.chipNumber === cleanChip || c.chipNumber === chip);
+                if (found) {
+                    openProfile(found.id);
+                    showToast(`Found: ${found.bawCowId}`);
+                } else {
+                    showError(`Chip ${cleanChip} not in database`);
+                    $('chipSearchInput').value = cleanChip;
+                    $('chipSearchModal').classList.remove('hidden');
+                }
+            }
+        };
+
+        let readerMode = { keyboard: true, bluetooth: false, serial: false };
+        let bleDevice = null;
+        let serialPort = null;
+        let serialReader = null;
+
+        document.addEventListener('keydown', (e) => {
+            if (!readerMode.keyboard) return;
+            const t = e.target;
+            const isChipInput = t && t.id === 'chipSearchInput';
+            const isFormInput = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+            if (isFormInput && !isChipInput) return;
+            if (e.key === 'Enter') {
+                if (rfidScanner.buffer.length >= 8) {
+                    rfidScanner.handleScan(rfidScanner.buffer);
+                    rfidScanner.buffer = '';
+                    e.preventDefault();
+                }
+                return;
+            }
+            if (e.key.length === 1) rfidScanner.feed(e.key);
+        });
+
+        async function connectBluetoothReader() {
+            if (!navigator.bluetooth) {
+                return showError("Web Bluetooth not supported. Use Chrome/Edge.");
+            }
+            try {
+                bleDevice = await navigator.bluetooth.requestDevice({
+                    acceptAllDevices: true,
+                    optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e']
+                });
+                bleDevice.addEventListener('gattserverdisconnected', () => {
+                    readerMode.bluetooth = false;
+                    updateReaderStatus();
+                    showError("Bluetooth reader disconnected");
+                });
+                const server = await bleDevice.gatt.connect();
+                let char = null;
+                try {
+                    const service = await server.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+                    char = await service.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
+                } catch (e) {
+                    const services = await server.getPrimaryServices();
+                    for (const svc of services) {
+                        const chars = await svc.getCharacteristics();
+                        for (const c of chars) {
+                            if (c.properties.notify || c.properties.indicate) { char = c; break; }
+                        }
+                        if (char) break;
+                    }
+                }
+                if (!char) throw new Error("No notify characteristic found on device");
+                await char.startNotifications();
+                char.addEventListener('characteristicvaluechanged', (e) => {
+                    rfidScanner.feed(new TextDecoder().decode(e.target.value));
+                });
+                readerMode.bluetooth = true;
+                updateReaderStatus();
+                $('readerModal').classList.add('hidden');
+                showToast(`Connected: ${bleDevice.name || 'Bluetooth Reader'}`);
+            } catch (err) {
+                if (err.name !== 'NotFoundError') showError("Bluetooth failed: " + err.message);
+            }
+        }
+
+        async function connectSerialReader() {
+            if (!navigator.serial) {
+                return showError("Web Serial not supported. Use Chrome/Edge on desktop.");
+            }
+            try {
+                serialPort = await navigator.serial.requestPort();
+                await serialPort.open({ baudRate: 9600 });
+                serialReader = serialPort.readable.getReader();
+                readerMode.serial = true;
+                updateReaderStatus();
+                $('readerModal').classList.add('hidden');
+                showToast("Serial reader connected");
+                (async () => {
+                    let buffer = '';
+                    while (readerMode.serial) {
+                        try {
+                            const { value, done } = await serialReader.read();
+                            if (done) break;
+                            buffer += new TextDecoder().decode(value);
+                            const lines = buffer.split(/[\r\n]+/);
+                            buffer = lines.pop() || '';
+                            for (const line of lines) {
+                                if (line.trim()) rfidScanner.feed(line + '\n');
+                            }
+                        } catch (e) { break; }
+                    }
+                })();
+            } catch (err) {
+                if (err.name !== 'NotFoundError') showError("Serial failed: " + err.message);
+            }
+        }
+
+        async function disconnectSerialReader() {
+            readerMode.serial = false;
+            if (serialReader) { try { await serialReader.cancel(); } catch (e) {} serialReader.releaseLock(); serialReader = null; }
+            if (serialPort) { try { await serialPort.close(); } catch (e) {} serialPort = null; }
+            updateReaderStatus();
+            showToast("Serial reader disconnected");
+        }
+
+        function updateReaderStatus() {
+            const setStatus = (id, text, color) => {
+                const el = $(id);
+                if (el) { el.textContent = text; el.className = `text-xs font-bold text-${color}-600`; }
+            };
+            setStatus('modeKeyboardStatus', readerMode.keyboard ? 'ACTIVE' : 'OFF', readerMode.keyboard ? 'green' : 'gray');
+            setStatus('modeBluetoothStatus', readerMode.bluetooth ? 'CONNECTED' : 'NOT CONNECTED', readerMode.bluetooth ? 'green' : 'gray');
+            setStatus('modeSerialStatus', readerMode.serial ? 'CONNECTED' : 'NOT CONNECTED', readerMode.serial ? 'green' : 'gray');
+            const dot = $('readerStatusDot');
+            const anyConnected = readerMode.bluetooth || readerMode.serial;
+            if (anyConnected) dot.className = 'h-2 w-2 rounded-full bg-green-500 animate-pulse';
+            else if (readerMode.keyboard) dot.className = 'h-2 w-2 rounded-full bg-teal-500';
+            else dot.className = 'h-2 w-2 rounded-full bg-gray-400';
+        }
+
+        // --- MULTI-SELECT ---
+        const selectedIds = new Set();
+        function toggleSelect(id, checked) {
+            if (checked) selectedIds.add(id);
+            else selectedIds.delete(id);
+            updateBulkBar();
+            const card = document.querySelector(`.cow-select-checkbox[data-id="${id}"]`)?.closest('div[class*="rounded-xl"]');
+            if (card) card.classList.toggle('ring-2', checked);
+            const allToggle = $('selectAllToggle');
+            if (allToggle) allToggle.checked = selectedIds.size > 0 && selectedIds.size === filteredCows.length;
+        }
+        function clearSelection() {
+            selectedIds.clear();
+            updateBulkBar();
+            document.querySelectorAll('.cow-select-checkbox').forEach(cb => { cb.checked = false; });
+            document.querySelectorAll('.cow-select-checkbox').forEach(cb => {
+                const card = cb?.closest('div[class*="rounded-xl"]');
+                if (card) card.classList.remove('ring-2', 'ring-indigo-500', 'ring-offset-2');
+            });
+            const allToggle = $('selectAllToggle');
+            if (allToggle) allToggle.checked = false;
+        }
+        function updateBulkBar() {
+            const bar = $('bulkActionBar');
+            const count = selectedIds.size;
+            const countEls = [$('bulkCount'), $('selectedCount')];
+            countEls.forEach(el => { if (el) el.textContent = `${count} selected`; });
+            if (bar) {
+                bar.classList.toggle('hidden', count === 0);
+                if (count > 0 && typeof lucide !== 'undefined') lucide.createIcons();
+            }
+        }
+
+        async function bulkAction(field, value) {
+            const ids = Array.from(selectedIds);
+            if (!ids.length) return;
+            try {
+                const batch = writeBatch(db);
+                ids.forEach(id => batch.update(doc(cowCollectionRef, id), { [field]: value }));
+                await batch.commit();
+                showToast(`Updated ${ids.length} records`);
+                clearSelection();
+            } catch (e) { showError(e.message); }
+        }
+
+        async function bulkDelete() {
+            const ids = Array.from(selectedIds);
+            if (!ids.length) return;
+            showConfirm(`Delete ${ids.length} records?`, "This cannot be undone.", async () => {
+                try {
+                    const batch = writeBatch(db);
+                    ids.forEach(id => batch.delete(doc(cowCollectionRef, id)));
+                    await batch.commit();
+                    showToast(`Deleted ${ids.length} records`);
+                    clearSelection();
+                    $('confirmModal').classList.add('hidden');
+                } catch (e) { showError(e.message); }
+            });
+        }
+
+        function bulkExportExcel() {
+            const cows = globalCows.filter(c => selectedIds.has(c.id));
+            if (!cows.length) return;
+            const data = cows.map(c => ({
+                ID: c.bawCowId, Name: c.name, Status: c.status, Chip: c.chipNumber,
+                Type: c.type, Gender: c.gender, Color: c.color,
+                RescueDate: c.rescueDate, LastVisit: c.lastVisited,
+                Owner: c.custodian?.name, Contact: c.custodian?.contact,
+                NIC: c.custodian?.nic, Address: c.custodian?.address,
+                Agreement: c.agreementNumber
+            }));
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Selected");
+            XLSX.writeFile(wb, `BawBaw_Selected_${Date.now()}.xlsx`);
+        }
+
+        // --- REPORTS MODULE ---
+        const REPORTS = {
+            monthlyRescue: {
+                title: 'Monthly Rescue Summary',
+                generate: (cows) => {
+                    const buckets = {};
+                    cows.forEach(c => {
+                        if (!c.rescueDate) return;
+                        const key = c.rescueDate.substring(0, 7);
+                        if (!buckets[key]) buckets[key] = { Month: key, Total: 0, Alive: 0, Deceased: 0 };
+                        buckets[key].Total++;
+                        if (c.status === 'Alive') buckets[key].Alive++;
+                        else if (c.status === 'Deceased') buckets[key].Deceased++;
+                    });
+                    return Object.values(buckets).sort((a, b) => a.Month.localeCompare(b.Month));
+                },
+                columns: ['Month', 'Total', 'Alive', 'Deceased']
+            },
+            ownerInventory: {
+                title: 'Owner Inventory',
+                generate: (cows) => {
+                    const map = {};
+                    cows.forEach(c => {
+                        const key = c.custodian?.name?.trim() || 'Unknown';
+                        if (!map[key]) map[key] = {
+                            Owner: key, Contact: c.custodian?.contact || '', NIC: c.custodian?.nic || '',
+                            Address: c.custodian?.address || '', Total: 0, Alive: 0, Deceased: 0
+                        };
+                        map[key].Total++;
+                        if (c.status === 'Alive') map[key].Alive++;
+                        else if (c.status === 'Deceased') map[key].Deceased++;
+                    });
+                    return Object.values(map).sort((a, b) => b.Total - a.Total);
+                },
+                columns: ['Owner', 'Contact', 'NIC', 'Address', 'Total', 'Alive', 'Deceased']
+            },
+            statusSummary: {
+                title: 'Status Summary',
+                generate: (cows) => {
+                    const counts = { Alive: 0, Deceased: 0 };
+                    const byGender = {}, byType = {};
+                    cows.forEach(c => {
+                        counts[c.status] = (counts[c.status] || 0) + 1;
+                        const g = c.gender || 'Unknown';
+                        byGender[g] = (byGender[g] || 0) + 1;
+                        const t = c.type || 'Unknown';
+                        byType[t] = (byType[t] || 0) + 1;
+                    });
+                    const rows = [
+                        { Category: 'Status', Value: 'Alive', Count: counts.Alive },
+                        { Category: 'Status', Value: 'Deceased', Count: counts.Deceased }
+                    ];
+                    Object.entries(byGender).forEach(([k, v]) => rows.push({ Category: 'Gender', Value: k, Count: v }));
+                    Object.entries(byType).forEach(([k, v]) => rows.push({ Category: 'Type', Value: k, Count: v }));
+                    return rows;
+                },
+                columns: ['Category', 'Value', 'Count']
+            },
+            visitCompliance: {
+                title: 'Visit Compliance',
+                generate: (cows) => {
+                    const now = new Date();
+                    const overdue30 = [], overdue60 = [], overdue90 = [];
+                    cows.forEach(c => {
+                        if (c.status !== 'Alive') return;
+                        const last = c.lastVisited ? new Date(c.lastVisited) : (c.rescueDate ? new Date(c.rescueDate) : null);
+                        if (!last) { overdue90.push(c); return; }
+                        const days = Math.floor((now - last) / (1000 * 60 * 60 * 24));
+                        if (days > 90) overdue90.push({ ...c, daysSince: days });
+                        else if (days > 60) overdue60.push({ ...c, daysSince: days });
+                        else if (days > 30) overdue30.push({ ...c, daysSince: days });
+                    });
+                    const rows = [];
+                    overdue90.forEach(c => rows.push({ ID: c.bawCowId, Name: c.name, Owner: c.custodian?.name, Contact: c.custodian?.contact, 'Days Since Visit': c.daysSince, Priority: 'CRITICAL (>90d)' }));
+                    overdue60.forEach(c => rows.push({ ID: c.bawCowId, Name: c.name, Owner: c.custodian?.name, Contact: c.custodian?.contact, 'Days Since Visit': c.daysSince, Priority: 'HIGH (60-90d)' }));
+                    overdue30.forEach(c => rows.push({ ID: c.bawCowId, Name: c.name, Owner: c.custodian?.name, Contact: c.custodian?.contact, 'Days Since Visit': c.daysSince, Priority: 'WARN (30-60d)' }));
+                    return rows;
+                },
+                columns: ['ID', 'Name', 'Owner', 'Contact', 'Days Since Visit', 'Priority']
+            },
+            agreementRegister: {
+                title: 'Agreement Register',
+                generate: (cows) => cows.filter(c => c.agreementNumber).map(c => ({
+                    'Agreement #': c.agreementNumber,
+                    'Animal ID': c.bawCowId,
+                    Name: c.name,
+                    Owner: c.custodian?.name,
+                    NIC: c.custodian?.nic,
+                    Contact: c.custodian?.contact,
+                    Address: c.custodian?.address,
+                    'Rescue Date': c.rescueDate,
+                    Status: c.status
+                })).sort((a, b) => (a['Agreement #'] || '').localeCompare(b['Agreement #'] || '')),
+                columns: ['Agreement #', 'Animal ID', 'Name', 'Owner', 'NIC', 'Contact', 'Address', 'Rescue Date', 'Status']
+            },
+            recentActivity: {
+                title: 'Recent Activity (Last 30 Days)',
+                generate: (cows) => {
+                    const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 30);
+                    return cows.filter(c => c.createdAt && new Date(c.createdAt) >= cutoff)
+                        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+                        .map(c => ({
+                            ID: c.bawCowId, Name: c.name, 'Created At': c.createdAt,
+                            Status: c.status, Owner: c.custodian?.name
+                        }));
+                },
+                columns: ['ID', 'Name', 'Created At', 'Status', 'Owner']
+            }
+        };
+
+        let currentReportData = null;
+        let currentReportColumns = null;
+        let currentReportTitle = '';
+
+        function generateReport(type) {
+            const def = REPORTS[type];
+            if (!def) return;
+            const data = def.generate(globalCows.filter(c => !c.archived));
+            currentReportData = data;
+            currentReportColumns = def.columns;
+            currentReportTitle = def.title;
+            $('reportTitle').textContent = def.title;
+            $('reportMeta').textContent = `${data.length} record(s) • Excludes archived • Generated ${new Date().toLocaleString()}`;
+            $('reportTableWrap').innerHTML = renderTable(data, def.columns);
+            $('reportPreview').classList.remove('hidden');
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        function renderTable(data, columns) {
+            if (!data.length) return '<p class="text-center text-gray-400 py-8">No records found.</p>';
+            const head = columns.map(c => `<th class="px-3 py-2 text-left text-xs font-bold text-gray-700 uppercase bg-gray-50 border-b border-gray-200">${c}</th>`).join('');
+            const rows = data.map(row => '<tr class="hover:bg-gray-50">' + columns.map(c => {
+                const v = row[c] || '';
+                return `<td class="px-3 py-2 text-xs text-gray-800 border-b border-gray-100">${escapeHtml(String(v))}</td>`;
+            }).join('') + '</tr>').join('');
+            return `<table class="min-w-full"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+        }
+
+        function escapeHtml(s) {
+            return s.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
+
+        function exportReportExcel() {
+            if (!currentReportData?.length) return showError("No data to export");
+            const ws = XLSX.utils.json_to_sheet(currentReportData, { header: currentReportColumns });
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, currentReportTitle);
+            XLSX.writeFile(wb, `${currentReportTitle.replace(/\s+/g, '_')}_${Date.now()}.xlsx`);
+        }
+
+        function exportReportPDF() {
+            if (!currentReportData?.length) return showError("No data to export");
+            try {
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF('l', 'mm', 'a4');
+                doc.setFontSize(14);
+                doc.text(`Baw Baw Cow Rescue - ${currentReportTitle}`, 14, 15);
+                doc.setFontSize(9);
+                doc.text(`Generated: ${new Date().toLocaleString()} | Records: ${currentReportData.length}`, 14, 22);
+                doc.autoTable({
+                    head: [currentReportColumns],
+                    body: currentReportData.map(r => currentReportColumns.map(c => r[c] || '')),
+                    startY: 28,
+                    styles: { fontSize: 7, cellPadding: 1.5 },
+                    headStyles: { fillColor: [16, 185, 129], textColor: 255, fontStyle: 'bold' },
+                    alternateRowStyles: { fillColor: [249, 250, 251] }
+                });
+                doc.save(`${currentReportTitle.replace(/\s+/g, '_')}_${Date.now()}.pdf`);
+            } catch (e) { showError("PDF export failed: " + e.message); }
+        }
+
+        function printReport() {
+            const data = currentReportData, cols = currentReportColumns, title = currentReportTitle;
+            const w = window.open('', '_blank');
+            if (!w) return;
+            const rows = data.map(r => '<tr>' + cols.map(c => `<td>${escapeHtml(String(r[c] || ''))}</td>`).join('') + '</tr>').join('');
+            const head = cols.map(c => `<th>${c}</th>`).join('');
+            w.document.write(`<!DOCTYPE html><html><head><title>${title}</title>
+                <style>body{font-family:Arial;margin:20px}h1{margin:0}table{width:100%;border-collapse:collapse;margin-top:20px;font-size:11px}th,td{border:1px solid #ddd;padding:6px;text-align:left}th{background:#10b981;color:#fff}.meta{color:#666;font-size:12px;margin-top:4px}@media print{body{margin:10mm}}</style>
+                </head><body><h1>${title}</h1><div class="meta">Generated ${new Date().toLocaleString()} • ${data.length} records • Excludes archived</div><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></body></html>`);
+            w.document.close();
+            w.focus();
+            setTimeout(() => w.print(), 300);
+        }
+
+        // --- EVENT LISTENERS ---
+        document.addEventListener('DOMContentLoaded', () => {
+            if(typeof lucide!=='undefined') lucide.createIcons();
+            
+            // Nav
+            $('backToDashboardButton').onclick = () => {
+                $('profileView').classList.add('hidden');
+                $('mainDashboard').classList.remove('hidden');
+            };
+
+            // Archive toggle
+            $('archiveProfileButton').onclick = async () => {
+                if (!currentCowDoc) return;
+                const data = currentCowDoc.data();
+                const newArchived = !data.archived;
+                try {
+                    await updateDoc(doc(cowCollectionRef, currentCowDoc.id), { archived: newArchived });
+                    showToast(newArchived ? 'Archived' : 'Unarchived');
+                    openProfile(currentCowDoc.id);
+                } catch (e) { showError(e.message); }
+            };
+            const archivedToggleEl = $('showArchivedToggle');
+            if (archivedToggleEl) archivedToggleEl.onchange = applyFilterAndSearch;
+
+            // Filters
+            document.querySelectorAll('.filter-btn').forEach(b => b.onclick = (e) => {
+                document.querySelectorAll('.filter-btn').forEach(x => x.className="filter-btn px-3 py-1 rounded-md text-xs font-medium text-gray-500 hover:text-gray-900 transition-all");
+                e.target.className="filter-btn active-filter px-3 py-1 rounded-md text-xs font-medium bg-white shadow-sm text-indigo-600 transition-all";
+                currentFilter = e.target.dataset.filter;
+                applyFilterAndSearch();
+            });
+
+            // Date Filters
+            $('filterYear').onchange = applyFilterAndSearch;
+            $('filterMonth').onchange = applyFilterAndSearch;
+            $('sortCows').onchange = applyFilterAndSearch;
+            
+            // Views
+            $('viewCowsBtn').onclick = () => { currentView='cows'; applyFilterAndSearch(); };
+            $('viewOwnersBtn').onclick = () => { currentView='owners'; applyFilterAndSearch(); };
+            $('searchInput').oninput = applyFilterAndSearch;
+
+            // Modals
+            $('addCowButton').onclick = () => openModal('add');
+            $('editCowButton').onclick = () => { if(currentCowDoc) openModal('edit', {id:currentCowDoc.id, ...currentCowDoc.data()}); };
+            $('closeModalButton').onclick = () => $('cowModal').classList.add('hidden');
+            $('hasBaby').onchange = (e) => {
+                if (e.target.checked) $('babySection').classList.remove('hidden');
+                else $('babySection').classList.add('hidden');
+            };
+            $('cowForm').onsubmit = handleSave;
+            $('deleteCowButton').onclick = () => {
+                showConfirm("Delete Cow?", "Cannot be undone.", async () => {
+                    await deleteDoc(doc(cowCollectionRef, $('cowId').value));
+                    showToast("Deleted");
+                    $('cowModal').classList.add('hidden');
+                    $('profileView').classList.add('hidden');
+                    $('mainDashboard').classList.remove('hidden');
+                    $('confirmModal').classList.add('hidden');
+                });
+            };
+            $('confirmButton').onclick = () => { if(confirmCallback) confirmCallback(); };
+            $('cancelConfirmButton').onclick = () => $('confirmModal').classList.add('hidden');
+
+            // Owner Edit Modal
+            $('closeOwnerModalButton').onclick = () => $('ownerModal').classList.add('hidden');
+            $('cancelOwnerEdit').onclick = () => $('ownerModal').classList.add('hidden');
+            $('ownerForm').onsubmit = handleOwnerSave;
+
+            // Chip Search
+            $('openChipSearchButton').onclick = () => $('chipSearchModal').classList.remove('hidden');
+            $('closeChipSearchModal').onclick = () => $('chipSearchModal').classList.add('hidden');
+            $('chipSearchForm').onsubmit = (e) => {
+                e.preventDefault();
+                const v = $('chipSearchInput').value.trim();
+                const found = globalCows.find(c => c.chipNumber === v);
+                if(found) {
+                    openProfile(found.id);
+                    $('chipSearchModal').classList.add('hidden');
+                } else showError("Chip not found");
+            };
+
+            // RFID Reader Modal
+            $('connectReaderButton').onclick = () => {
+                $('readerModal').classList.remove('hidden');
+                updateReaderStatus();
+            };
+            $('closeReaderModalButton').onclick = () => $('readerModal').classList.add('hidden');
+            $('modeKeyboardButton').onclick = () => {
+                readerMode.keyboard = !readerMode.keyboard;
+                updateReaderStatus();
+                showToast(readerMode.keyboard ? 'Keyboard mode ON' : 'Keyboard mode OFF');
+            };
+            $('modeBluetoothButton').onclick = connectBluetoothReader;
+            $('modeSerialButton').onclick = () => {
+                if (readerMode.serial) disconnectSerialReader();
+                else connectSerialReader();
+            };
+
+            // Reports
+            $('openReportsButton').onclick = () => {
+                $('mainDashboard').classList.add('hidden');
+                $('reportsView').classList.remove('hidden');
+                $('reportPreview').classList.add('hidden');
+            };
+            $('backFromReportsButton').onclick = () => {
+                $('reportsView').classList.add('hidden');
+                $('mainDashboard').classList.remove('hidden');
+            };
+            document.querySelectorAll('.report-card').forEach(card => {
+                card.onclick = () => generateReport(card.dataset.report);
+            });
+            $('reportExportExcel').onclick = exportReportExcel;
+            $('reportExportPDF').onclick = exportReportPDF;
+            $('reportPrintBtn').onclick = printReport;
+
+            // Multi-select
+            $('selectAllToggle').onchange = (e) => {
+                if (e.target.checked) filteredCows.forEach(c => selectedIds.add(c.id));
+                else filteredCows.forEach(c => selectedIds.delete(c.id));
+                renderCowList();
+            };
+            $('bulkArchiveBtn').onclick = () => bulkAction('archived', true);
+            $('bulkUnarchiveBtn').onclick = () => bulkAction('archived', false);
+            $('bulkStatusBtn').onclick = () => {
+                const newStatus = prompt("Set status to (Alive or Deceased):", "Alive");
+                if (newStatus === 'Alive' || newStatus === 'Deceased') bulkAction('status', newStatus);
+                else if (newStatus) showError("Invalid status. Use 'Alive' or 'Deceased'.");
+            };
+            $('bulkExportBtn').onclick = bulkExportExcel;
+            $('bulkDeleteBtn').onclick = bulkDelete;
+            $('bulkClearBtn').onclick = clearSelection;
+
+            // IO
+            $('importCsvInput').onchange = handleImport;
+            $('imageUpload').onchange = (e) => { if(e.target.files[0]) $('imageUploadButton').classList.remove('hidden'); };
+            $('imageUploadButton').onclick = handleImageUpload;
+            $('printProfileButton').onclick = () => window.print();
+
+            // Export
+            $('exportExcelButton').onclick = () => {
+                if(globalCows.length===0) return showError("No data");
+                const data = globalCows.map(c => ({
+                    ID: c.bawCowId, Name: c.name, Status: c.status, Chip: c.chipNumber,
+                    Owner: c.custodian?.name, Contact: c.custodian?.contact
+                }));
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "Cows");
+                XLSX.writeFile(wb, "BawBawExport.xlsx");
+            };
+
+            init();
+        });
+    </script>
+</body>
+</html>

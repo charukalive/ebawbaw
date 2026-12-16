@@ -1,0 +1,2836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baw Baw Animal Welfare Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- External Libraries for Reporting -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .modal { display: none; }
+        .modal.show { display: flex; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .nav-link {
+            cursor: pointer;
+            padding: 0.75rem 1.25rem;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s ease;
+        }
+        .nav-link.active { border-color: #3b82f6; color: #3b82f6; }
+        .low-stock { background-color: #fee2e2; color: #b91c1c; font-weight: bold; }
+        #loader {
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #3498db;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .collapsible-header { cursor: pointer; }
+        .collapsible-content { max-height: 0; overflow: hidden; transition: max-height 0.3s ease-out; }
+        .collapsible-content.open { max-height: 3500px; /* Increased for more fields */ }
+        .pill { padding: 0.25rem 0.5rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .news-ticker {
+            width: 100%;
+            background-color: #1f2937;
+            color: white;
+            padding: 0.5rem;
+            overflow: hidden;
+            white-space: nowrap;
+            box-sizing: border-box;
+            border-radius: 0.5rem;
+        }
+        .news-ticker p {
+            display: inline-block;
+            padding-left: 100%;
+            animation: marquee 20s linear infinite;
+        }
+        @keyframes marquee {
+            0%   { transform: translate(0, 0); }
+            100% { transform: translate(-100%, 0); }
+        }
+        .nav-link .pill {
+            display: none;
+        }
+        .nav-link.active .pill {
+            display: inline-block;
+        }
+        .spinner {
+            animation: spin 1s linear infinite;
+            display: inline-block;
+            margin-right: 0.5rem;
+        }
+        @media print {
+            body > *:not(#appModal), .no-print {
+                display: none !important;
+            }
+            #appModal, #appModal > div {
+                all: initial;
+                display: block;
+                box-shadow: none;
+                border: none;
+            }
+            .collapsible-content {
+                max-height: none !important;
+                overflow: visible !important;
+                display: block !important;
+            }
+            img {
+                max-width: 100% !important;
+                page-break-inside: avoid;
+            }
+            h2, h3, h4 {
+                page-break-after: avoid;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 no-print">
+        <div id="loader"></div>
+    </div>
+
+    <!-- Auth Container -->
+    <div id="auth-container" class="min-h-screen flex items-center justify-center no-print">
+        <div class="max-w-md w-full bg-white p-8 rounded-lg shadow-md">
+            <img src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg" alt="Baw Baw Logo" class="mx-auto h-24 w-auto mb-6">
+            <div id="auth-content">
+                <!-- Login / Signup forms will be rendered here -->
+            </div>
+             <p id="auth-error" class="text-red-500 text-sm mt-2 text-center"></p>
+        </div>
+    </div>
+
+    <!-- Dashboard Container -->
+    <div id="dashboard-container" class="hidden no-print">
+        <div id="error-container"></div>
+        <div class="container mx-auto p-4 sm:p-6 lg:p-8">
+            <header class="bg-white rounded-lg shadow-md p-6 mb-8 flex flex-col sm:flex-row justify-between items-center">
+                <div class="flex items-center mb-4 sm:mb-0">
+                    <img src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg" alt="Baw Baw Animal Welfare Logo" class="h-16 w-auto mr-4" onerror="this.onerror=null;this.src='https://placehold.co/100x100/f87171/ffffff?text=Logo';">
+                    <div>
+                        <h1 class="text-2xl sm:text-3xl font-bold text-gray-800">Baw Baw Animal Welfare Dashboard</h1>
+                    </div>
+                </div>
+                
+                <div class="flex items-center gap-4">
+                    <!-- Notification Bell -->
+                    <div class="relative cursor-pointer flex items-center" onclick="window.openNotificationsModal()" title="Hospital Follow-ups">
+                        <svg class="w-8 h-8 text-gray-500 hover:text-gray-800 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
+                        <span id="notification-badge" class="absolute top-0 right-0 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-white transform translate-x-1/4 -translate-y-1/4 bg-red-600 rounded-full hidden border-2 border-white">0</span>
+                    </div>
+                    <button id="logout-button" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg">Log Out</button>
+                </div>
+            </header>
+
+            <div id="outbreak-ticker-container" class="mb-4"></div>
+
+            <div class="bg-white rounded-t-lg shadow-md">
+                <nav class="flex flex-wrap border-b">
+                    <a class="nav-link active" data-tab="animals">Animal Dashboard <span id="animal-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="programs">Monthly Programs</a>
+                    <a class="nav-link" data-tab="donations">Donations</a>
+                    <a class="nav-link" data-tab="costs">Monthly Costs</a>
+                    <a class="nav-link" data-tab="stock">Stock <span id="stock-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="vehicles">Vehicles & Machines <span id="vehicle-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="hr">HR <span id="hr-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="reporting">Reporting</a>
+                    <a class="nav-link" data-tab="data">Data Management</a>
+                    <a class="nav-link" data-tab="outbreaks">Outbreaks</a>
+                </nav>
+            </div>
+
+            <div id="animals" class="tab-content active"></div>
+            <div id="stock" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="hr" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="vehicles" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="donations" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="costs" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="programs" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="outbreaks" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="reporting" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="data" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+        </div>
+    </div>
+
+    <!-- Main Modal -->
+    <div id="appModal" class="modal fixed inset-0 bg-black bg-opacity-50 items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-4xl max-h-full overflow-y-auto">
+            <div class="p-6">
+                <div class="flex justify-between items-start">
+                    <div id="modalHeader" class="w-full"></div>
+                    <button id="closeModal" class="text-gray-500 hover:text-gray-800 text-3xl">&times;</button>
+                </div>
+                <div id="modalBody" class="mt-4"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script type="module">
+        // Import Firebase functions
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
+        import { getFirestore, collection, onSnapshot, addDoc, doc, updateDoc, writeBatch, deleteDoc, getDoc, enableIndexedDbPersistence, setDoc } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
+        import { getStorage, ref, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-storage.js";
+        import { getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+        const { utils, writeFileXLSX, read } = XLSX;
+        const { jsPDF } = window.jspdf;
+
+        const esc = (s) => String(s ?? '')
+            .replaceAll('&','&amp;').replaceAll('<','&lt;')
+            .replaceAll('>','&gt;').replaceAll('"','&quot;')
+            .replaceAll("'",'&#39;');
+
+        const debounce = (fn, ms=200) => { let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a), ms); }; };
+        
+        const withTimeout = (promise, ms, label='operation') =>
+            Promise.race([
+                promise,
+                new Promise((_, reject)=> setTimeout(()=> reject(new Error(`${label} timed out after ${ms}ms`)), ms))
+            ]);
+
+        const LOW_STOCK_THRESHOLD = 20;
+        const MAX_FILE_SIZE_MB = 4;
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAnyzqtkbghS8Nj4ynFrwnRrfY5zSQ-83Q",
+            authDomain: "dashboard-animal-ff99d.firebaseapp.com",
+            projectId: "dashboard-animal-ff99d",
+            storageBucket: "dashboard-animal-ff99d.firebasestorage.app",
+            messagingSenderId: "99662620659",
+            appId: "1:99662620659:web:422780e526803bd8dd5486"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const storage = getStorage(app);
+        const auth = getAuth(app);
+        
+        enableIndexedDbPersistence(db).catch(err => {
+          console.warn('Persistence error:', err);
+        });
+
+        // --- GLOBAL STATE ---
+        let userId = null;
+        let animals = [], stock = [], workers = [], vehicles = [], donations = [], monthlyCosts = [], monthlyPrograms = [], outbreaks = [], stockHistory = [];
+        let unsubscribeListeners = [];
+        let permissionErrorShown = false;
+        window.appSettings = {};
+
+        // --- DOM ELEMENTS ---
+        const modal = document.getElementById('appModal');
+        const closeModalBtn = document.getElementById('closeModal');
+        const modalHeader = document.getElementById('modalHeader');
+        const modalBody = document.getElementById('modalBody');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const authContainer = document.getElementById('auth-container');
+        const dashboardContainer = document.getElementById('dashboard-container');
+        const errorContainer = document.getElementById('error-container');
+        const authContent = document.getElementById('auth-content');
+        const authError = document.getElementById('auth-error');
+
+        // --- CORE FUNCTIONS ---
+        function applyStoredLogo() {
+            const storedLogoUrl = localStorage.getItem('appLogoUrl');
+            if (storedLogoUrl) {
+                document.querySelectorAll('img[alt="Baw Baw Logo"], img[alt="Baw Baw Animal Welfare Logo"]').forEach(img => {
+                    img.src = storedLogoUrl;
+                });
+            }
+        }
+        applyStoredLogo();
+
+        window.closeAppModal = () => modal.classList.remove('show');
+        const getStatusColor = (status) => ({
+            'Sanctuary': 'bg-green-100 text-green-800', 'Hospitalized': 'bg-orange-100 text-orange-800',
+            'OPD': 'bg-purple-100 text-purple-800', 'Rehomed': 'bg-blue-100 text-blue-800',
+            'Deceased': 'bg-red-100 text-red-800', 'Operational': 'bg-green-100 text-green-800',
+            'Needs Repair': 'bg-yellow-100 text-yellow-800', 'Active': 'bg-green-100 text-green-800', 'On Leave': 'bg-yellow-100 text-yellow-800',
+            'Isolation Area': 'bg-yellow-100 text-yellow-800',
+        }[status] || 'bg-gray-100 text-gray-800');
+        
+        const getOutbreakStatusColor = (status) => ({
+            'Active': 'bg-red-100 text-red-800',
+            'Contained': 'bg-orange-100 text-orange-800',
+            'Resolved': 'bg-green-100 text-green-800'
+        }[status] || 'bg-gray-100 text-gray-800');
+
+        const today = () => new Date().toISOString().slice(0,10);
+        
+        const getDateStatus = (dateStr) => {
+            if (!dateStr) return '';
+            const todayDate = new Date();
+            const renewalDate = new Date(dateStr);
+            todayDate.setHours(0,0,0,0);
+            renewalDate.setHours(0,0,0,0);
+            
+            const diffTime = renewalDate - todayDate;
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+            
+            if (diffDays < 0) return 'bg-red-200 text-red-800'; // Overdue
+            if (diffDays <= 30) return 'bg-yellow-200 text-yellow-800'; // Due soon
+            return 'bg-green-100 text-green-800'; // OK
+        };
+
+        function showAppAlert(title, message) {
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-yellow-600">${title}</h2>`;
+            modalBody.innerHTML = `<p>${message}</p>
+                <div class="flex justify-end mt-4">
+                    <button onclick="window.closeAppModal()" class="bg-gray-500 text-white px-4 py-2 rounded">OK</button>
+                </div>`;
+            modal.classList.add('show');
+        }
+
+        function showPermissionErrorModal() {
+             if (permissionErrorShown) return; // Prevent multiple modals
+            permissionErrorShown = true;
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Configuration Required: Permission Denied</h2>`;
+            modalBody.innerHTML = `
+                <p>The application could not access your data. This is a required one-time setup step for a new Firebase project to grant access to the database and file storage.</p>
+                
+                <p class="mt-4 font-semibold">Step 1: Fix Firestore (Database) Rules</p>
+                <ol class="list-decimal list-inside text-left mt-2 bg-gray-100 p-4 rounded">
+                    <li>Go to your <a href="https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/rules" target="_blank" class="text-blue-500 underline">Firebase Console Firestore Rules</a>.</li>
+                    <li>Replace all the text in the editor with the rules below.</li>
+                    <li>Click <strong>Publish</strong>.</li>
+                </ol>
+                <pre class="bg-gray-800 text-white p-2 rounded mt-2 text-xs"><code>rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}</code></pre>
+
+                <p class="mt-4 font-semibold">Step 2: Fix Storage (File Upload) Rules</p>
+                 <ol class="list-decimal list-inside text-left mt-2 bg-gray-100 p-4 rounded">
+                    <li>Go to your <a href="https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage/rules" target="_blank" class="text-blue-500 underline">Firebase Console Storage Rules</a>.</li>
+                    <li>Replace all the text in the editor with the rules below.</li>
+                    <li>Click <strong>Publish</strong>.</li>
+                </ol>
+                 <pre class="bg-gray-800 text-white p-2 rounded mt-2 text-xs"><code>rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /users/{userId}/{allPaths=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}</code></pre>
+
+                <div class="flex justify-end mt-4">
+                     <button onclick="window.location.reload()" class="bg-blue-500 text-white px-4 py-2 rounded">I've Published Both Sets of Rules, Reload App</button>
+                </div>
+            `;
+            modal.classList.add('show');
+        }
+
+        function handleFirestoreError(error, operation) {
+            console.error(`Error during "${operation}":`, error);
+            if (error.code === 'permission-denied') {
+                showPermissionErrorModal();
+            } else if (error.code === 'unavailable') {
+                showAppAlert('Connection Error', 'Could not connect to the database. Please check your internet connection.');
+            } else {
+                 showAppAlert('Error', `An unexpected error occurred during ${operation}. Check the console for details.`);
+            }
+        }
+        
+        async function uploadFile(fileData, path, contentType) {
+            try {
+                if (!fileData || !fileData.startsWith('data:')) return null;
+                if (!userId) throw new Error('Not signed in.');
+
+                const storageRef = ref(storage, `users/${userId}/${path}`);
+                await uploadString(storageRef, fileData, 'data_url', contentType ? { contentType } : undefined);
+                return await getDownloadURL(storageRef);
+            } catch (error) {
+                console.error("Upload Error:", error);
+                if (error?.code?.startsWith?.('storage/')) {
+                    if (error.code === 'storage/unauthorized') {
+                        showAppAlert(
+                            'Storage Permission Denied',
+                            'Storage rules are blocking uploads. Publish rules that allow signed-in users to write under /users/{uid}/... and try again.'
+                        );
+                    } else if (error.code === 'storage/canceled') {
+                        showAppAlert('Upload Canceled', 'The file upload was canceled.');
+                    } else {
+                        showAppAlert('Storage Error', `Upload failed: ${error.code}`);
+                    }
+                } else {
+                    showAppAlert('Error', `Unexpected upload error: ${error && error.message ? error.message : error}`);
+                }
+                throw error;
+            }
+        }
+
+        async function testStorageWriteRead() {
+            try {
+                if (!userId) return false;
+                const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAqMBqg6qN3QAAAAASUVORK5CYII=';
+                const path = `__selftest__/ping_${Date.now()}.png`;
+                const storageRef = ref(storage, `users/${userId}/${path}`);
+                await withTimeout(uploadString(storageRef, tinyPng, 'data_url'), 60000, 'Storage write test');
+                await withTimeout(getDownloadURL(storageRef), 60000, 'Storage read test');
+                console.info('Storage self-test OK');
+                return true;
+            } catch (e) {
+                console.error('Storage self-test failed:', e);
+                const code = e?.code || '';
+                if (code === 'storage/unauthorized' || code === 'permission-denied') {
+                    showPermissionErrorModal();
+                } else if (code === 'storage/retry-limit-exceeded' || e.message.includes('timed out')) {
+                    showAppAlert('Network Connection Timed Out', 'Could not connect to Firebase Storage. This is usually due to a network issue, an ad-blocker, or because the Storage service has not been fully enabled in your Firebase project console. Please check your connection and Firebase settings.');
+                } else {
+                    showAppAlert('Storage Configuration Error', `A problem with your Firebase Storage setup was detected: ${code || e.message}`);
+                }
+                return false;
+            }
+        }
+
+
+        function fileToBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = error => reject(error);
+                reader.readAsDataURL(file);
+            });
+        }
+        
+        function validateFileSize(file, maxMB = MAX_FILE_SIZE_MB) {
+            const ok = file && file.size <= maxMB*1024*1024;
+            if (!ok) showAppAlert('File Too Large', `Please select a file ≤ ${maxMB} MB.`);
+            return ok;
+        }
+
+        async function addActivityLog(animalId, type, details, attachment = null) {
+            try {
+                const animalRef = doc(db, "users", userId, "animals", animalId);
+                const animalDoc = await getDoc(animalRef);
+                const animal = animalDoc.data();
+                const newLog = { date: today(), type, details, attachment };
+                const updatedLog = [newLog, ...(animal.activityLog || [])];
+                await updateDoc(animalRef, { activityLog: updatedLog });
+            } catch (error) {
+                handleFirestoreError(error, "adding activity log");
+            }
+        }
+        
+        async function addStockHistory(stockId, type, quantity, reason = '') {
+            try {
+                const stockItem = stock.find(s => s.id === stockId);
+                if (!stockItem) return;
+                await addDoc(collection(db, "users", userId, "stockHistory"), {
+                    stockId: stockId,
+                    name: stockItem.name,
+                    date: today(),
+                    type: type,
+                    quantity: Number(quantity) || 0,
+                    reason: reason
+                });
+            } catch (error) {
+                handleFirestoreError(error, "adding stock history");
+            }
+        }
+
+        // --- NOTIFICATIONS LOGIC ---
+        function updateNotifications() {
+            const badge = document.getElementById('notification-badge');
+            if (!badge) return;
+
+            const now = new Date();
+            now.setHours(0, 0, 0, 0);
+
+            // Filter hospitalized animals with follow-up dates within the next 2 days or overdue
+            const upcomingFollowUps = animals.filter(a => {
+                if (a.location !== 'Hospitalized' || !a.hospitalization?.followUpDate) return false;
+                const followUpDate = new Date(a.hospitalization.followUpDate);
+                followUpDate.setHours(0, 0, 0, 0);
+                const diffDays = (followUpDate - now) / (1000 * 60 * 60 * 24);
+                return diffDays <= 2; 
+            });
+
+            if (upcomingFollowUps.length > 0) {
+                badge.textContent = upcomingFollowUps.length;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        }
+
+        window.openNotificationsModal = () => {
+            const now = new Date();
+            now.setHours(0, 0, 0, 0);
+
+            const upcomingFollowUps = animals.filter(a => {
+                if (a.location !== 'Hospitalized' || !a.hospitalization?.followUpDate) return false;
+                const followUpDate = new Date(a.hospitalization.followUpDate);
+                followUpDate.setHours(0, 0, 0, 0);
+                const diffDays = (followUpDate - now) / (1000 * 60 * 60 * 24);
+                return diffDays <= 2; 
+            }).sort((a, b) => new Date(a.hospitalization.followUpDate) - new Date(b.hospitalization.followUpDate));
+
+            const listHtml = upcomingFollowUps.length === 0 
+                ? `<p class="text-gray-500 text-center py-4">No upcoming hospital follow-ups.</p>`
+                : upcomingFollowUps.map(a => {
+                    const fDate = new Date(a.hospitalization.followUpDate);
+                    fDate.setHours(0,0,0,0);
+                    const diffDays = (fDate - now) / (1000 * 60 * 60 * 24);
+                    let colorClass = 'text-green-600';
+                    let text = `In ${diffDays} day(s)`;
+                    if (diffDays === 0) { colorClass = 'text-yellow-600'; text = 'Today'; }
+                    else if (diffDays < 0) { colorClass = 'text-red-600'; text = `Overdue by ${Math.abs(diffDays)} day(s)`; }
+
+                    return `
+                    <div class="flex justify-between items-center p-3 border-b hover:bg-gray-50">
+                        <div>
+                            <p class="font-bold text-gray-800">${esc(a.name)} <span class="text-xs text-gray-500 font-mono">(${esc(a.code)})</span></p>
+                            <p class="text-sm text-gray-600">${esc(a.hospitalization.hospitalName)} - Follow-up: <span class="font-bold ${colorClass}">${esc(a.hospitalization.followUpDate)} (${text})</span></p>
+                        </div>
+                        <button onclick="window.openAnimalModal('${a.id}')" class="text-blue-500 hover:text-blue-700 text-sm font-semibold border border-blue-500 px-3 py-1 rounded">View Record</button>
+                    </div>
+                `}).join('');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800 flex items-center gap-2"><svg class="w-6 h-6 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg> Upcoming Follow-ups</h2>`;
+            modalBody.innerHTML = `<div class="max-h-96 overflow-y-auto">${listHtml}</div>`;
+            modal.classList.add('show');
+        };
+
+        // --- STOCK ACTIONS (Consume/Dispose/Donate) ---
+        window.handleStockActionFromEdit = async (stockId) => {
+            try {
+                if (!userId) return showAppAlert('Error', 'You must be logged in to perform actions.');
+                const item = (stock || []).find(s => s.id === stockId);
+                if (!item) return showAppAlert('Not Found', 'Could not find this stock item.');
+
+                const typeEl = document.getElementById('stockActionType');
+                const qtyEl  = document.getElementById('stockActionQuantity');
+                const noteEl = document.getElementById('stockActionReason');
+
+                if (!typeEl || !qtyEl) return showAppAlert('Error', 'Action controls were not found in the form.');
+
+                const actionType = String(typeEl.value || '').trim();         // 'consume' | 'dispose' | 'donate'
+                const actionQty  = Number(qtyEl.value || 0);
+                const reason     = String(noteEl?.value || '').trim();
+
+                if (!['consume','dispose','donate'].includes(actionType)) {
+                  return showAppAlert('Invalid Action', 'Please choose a valid action type.');
+                }
+                if (!Number.isFinite(actionQty) || actionQty <= 0) {
+                  return showAppAlert('Invalid Quantity', 'Quantity must be a positive number.');
+                }
+                const currentQty = Number(item.quantity || 0);
+                if (actionQty > currentQty) {
+                  return showAppAlert('Insufficient Stock', `Only ${currentQty} ${item.unit || ''} available.`);
+                }
+
+                const newQty = Math.max(0, currentQty - actionQty);
+
+                await updateDoc(doc(db, "users", userId, "stock", stockId), { quantity: newQty });
+
+                const historyType = actionType === 'consume' ? 'Consumed'
+                                      : actionType === 'dispose' ? 'Disposed'
+                                      : 'Donated';
+                await addStockHistory(stockId, historyType, actionQty, reason);
+
+                showAppAlert('Success', `${historyType} ${actionQty} ${item.unit || ''} of "${item.name}". Remaining: ${newQty}.`);
+            } catch (error) {
+                console.error('Stock action error:', error);
+                handleFirestoreError(error, 'performing stock action');
+            }
+        };
+
+        window.openStockHistoryModal = (stockId) => {
+            const item = (stock || []).find(s => s.id === stockId);
+            if (!item) return showAppAlert('Not Found', 'Could not find this stock item.');
+
+            const rows = (stockHistory || [])
+                .filter(h => h.stockId === stockId)
+                .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+                .map(h => `
+                    <tr class="border-b">
+                        <td class="py-2 px-3">${esc(h.date)}</td>
+                        <td class="py-2 px-3">${esc(h.type)}</td>
+                        <td class="py-2 px-3">${esc(h.quantity)}</td>
+                        <td class="py-2 px-3">${esc(h.reason)}</td>
+                    </tr>
+                `).join('') || `<tr><td colspan="4" class="py-4 text-center text-gray-500">No history yet.</td></tr>`;
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">History: ${esc(item.name)}</h2>`;
+            modalBody.innerHTML = `
+                <div class="overflow-x-auto">
+                    <table class="min-w-full bg-white text-sm">
+                        <thead class="bg-gray-200">
+                            <tr>
+                                <th class="py-2 px-3 text-left">Date</th>
+                                <th class="py-2 px-3 text-left">Action</th>
+                                <th class="py-2 px-3 text-left">Quantity</th>
+                                <th class="py-2 px-3 text-left">Reason</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            `;
+            modal.classList.add('show');
+        };
+
+        // --- ACTION BUTTONS ---
+        // PDF REPORT
+        window.generateAdmissionReport = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+            const doc = new jsPDF({ unit: 'pt' });
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const margin = 40;
+            let y = 0;
+
+            const FONT_LG = 16;
+            const FONT_MD = 12;
+            const FONT_SM = 10;
+            const LINE_HEIGHT = 15;
+
+            // --- Header ---
+            doc.setFontSize(FONT_LG);
+            doc.setFont('helvetica', 'bold');
+            doc.text('Animal Admission Report', margin, y += 50);
+
+            doc.setFontSize(FONT_MD);
+            doc.setFont('helvetica', 'normal');
+            doc.text(`${animal.name || 'Unnamed'} (${animal.code || 'No Appt No'})`, margin, y += 20);
+            doc.setDrawColor(200);
+            doc.line(margin, y + 5, pageWidth - margin, y + 5);
+            y += 25;
+
+            // --- Two-Column Section for Basic Info ---
+            const col1X = margin;
+            const col2X = pageWidth / 2;
+
+            const writeDetail = (label, value, x, yPos) => {
+                if (value) {
+                    doc.setFont('helvetica', 'bold');
+                    doc.text(`${label}:`, x, yPos);
+                    doc.setFont('helvetica', 'normal');
+                    doc.text(String(value), x + 95, yPos);
+                }
+                return value ? LINE_HEIGHT : 0;
+            };
+            
+            let yCol1 = y;
+            let yCol2 = y;
+            
+            // Column 1
+            yCol1 += writeDetail('Appointment No', animal.code, col1X, yCol1);
+            yCol1 += writeDetail('Microchip No', animal.microchipNo, col1X, yCol1);
+            yCol1 += writeDetail('Serial No', animal.serialNo, col1X, yCol1);
+            yCol1 += writeDetail('Species', animal.species, col1X, yCol1);
+            yCol1 += writeDetail('Breed', animal.breed, col1X, yCol1);
+            yCol1 += writeDetail('Sex', animal.sex, col1X, yCol1);
+            yCol1 += writeDetail('Approx. Age', animal.age, col1X, yCol1);
+            yCol1 += writeDetail('Client Name', animal.clientName, col1X, yCol1);
+            
+            // Column 2
+            yCol2 += writeDetail('Status', animal.location, col2X, yCol2);
+            yCol2 += writeDetail('Sanctuary Admission', animal.admissionContext?.sanctuaryAdmissionDate || animal.admissionContext?.admissionDate, col2X, yCol2);
+            yCol2 += writeDetail('Hospital Admission', animal.admissionContext?.hospitalAdmissionDate, col2X, yCol2);
+            yCol2 += writeDetail('Markings', animal.markings, col2X, yCol2);
+            yCol2 += writeDetail('Client Contact', animal.clientContact, col2X, yCol2);
+            if (animal.location === 'Rehomed') {
+                yCol2 += writeDetail('Destination', animal.dischargePlan?.destination, col2X, yCol2);
+                if (animal.dischargePlan?.destination === 'Rehomed') {
+                    yCol2 += writeDetail('New Owner', animal.dischargePlan?.ownerName, col2X, yCol2);
+                    yCol2 += writeDetail('Owner Contact', animal.dischargePlan?.contactNumber, col2X, yCol2);
+                    yCol2 += writeDetail('Rehomed Address', animal.dischargePlan?.address, col2X, yCol2);
+                }
+            }
+
+            y = Math.max(yCol1, yCol2) + 10;
+
+            // --- Sections with AutoTable ---
+            const addSection = (title, body, addPageBreak = false) => {
+                 if (addPageBreak || y + 100 > doc.internal.pageSize.getHeight()) {
+                    doc.addPage();
+                    y = margin;
+                }
+                doc.setFontSize(FONT_MD);
+                doc.setFont('helvetica', 'bold');
+                doc.text(title, margin, y);
+                doc.autoTable({
+                    startY: y + 5,
+                    body: body,
+                    theme: 'grid',
+                    styles: { fontSize: FONT_SM, cellPadding: 3 },
+                    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 150 } },
+                    margin: { left: margin, right: margin }
+                });
+                y = doc.lastAutoTable.finalY + 20;
+            };
+
+            // Admission Summary
+            const admissionBody = [
+                ['Admitted By', animal.clientName || 'N/A'],
+                ['Sanctuary Admission', animal.admissionContext?.sanctuaryAdmissionDate || animal.admissionContext?.admissionDate || 'N/A'],
+                ['Hospital Admission', animal.admissionContext?.hospitalAdmissionDate || 'N/A'],
+                ['Reason for Admission', animal.admissionContext?.reason || 'N/A'],
+                ['Condition on Arrival', animal.admissionContext?.condition || 'N/A'],
+            ];
+            addSection('Admission Summary', admissionBody);
+
+            // Medical & Health Section
+            const getVaccineText = (name) => {
+                const given = animal.vaccination?.[`${name.toLowerCase()}Given`];
+                const date = animal.vaccination?.[`${name.toLowerCase()}Date`];
+                return `${name}: ${given ? `Yes${date ? ` (${date})` : ''}` : 'No'}`;
+            };
+            const medicalBody = [
+                ['Current Medications', animal.medical?.medications || 'N/A'],
+                ['Weight', animal.medical?.weight || 'N/A'],
+                ['Diet', animal.medical?.diet || 'N/A'],
+                ['Castrated/Spayed', animal.screening?.castrated || 'N/A'],
+                ['Screening', `Amputee: ${animal.screening?.amputee || 'N/A'}, Paralysis: ${animal.screening?.paralysis || 'N/A'}, Ticks: ${animal.screening?.ticks || 'N/A'}`],
+                ['Vaccinations', `${getVaccineText('Rabies')}, ${getVaccineText('Parvo')}, ${getVaccineText('DHL')}`]
+            ];
+            addSection('Medical & Health Summary', medicalBody, true);
+
+            // Initial Vet Evaluation
+            const initialVetReportFile = (animal.records || []).find(r => r.name === 'Initial Vet Report');
+            const vetEvalBody = [
+                ['Notes', animal.medical?.initialVetNote || 'N/A']
+            ];
+            if(initialVetReportFile) {
+                vetEvalBody.push(['File', { content: 'View Report', url: initialVetReportFile.url }]);
+            } else {
+                 vetEvalBody.push(['File', 'Not uploaded']);
+            }
+             doc.setFontSize(FONT_MD);
+            doc.setFont('helvetica', 'bold');
+            doc.text('Initial Vet Evaluation', margin, y);
+            doc.autoTable({
+                startY: y + 5,
+                body: vetEvalBody.map(row => [row[0], typeof row[1] === 'object' ? row[1].content : row[1]]),
+                theme: 'grid',
+                styles: { fontSize: FONT_SM, cellPadding: 3 },
+                columnStyles: { 0: { fontStyle: 'bold', cellWidth: 150 } },
+                 didDrawCell: (data) => {
+                    const cellData = vetEvalBody[data.row.index][data.column.index];
+                    if (typeof cellData === 'object' && cellData.url) {
+                        doc.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url: cellData.url });
+                    }
+                },
+                margin: { left: margin, right: margin }
+            });
+            y = doc.lastAutoTable.finalY + 20;
+
+
+            // Behavioral Assessment Section
+            const behaviorBody = [
+                ['Friendliness', animal.behavior?.friendliness || 'N/A'],
+                ['Vocalization', animal.behavior?.vocalization || 'N/A'],
+                ['Temperament', animal.behavior?.temperament || 'N/A'],
+                ['Notes', animal.behavior?.notes || 'N/A']
+            ];
+            addSection('Behavioral Assessment', behaviorBody);
+
+            // Records & Attachments Section with Clickable Links
+            const recordsBody = (animal.records || []).filter(r => r.name !== 'Initial Vet Report').map(r => [r.name, r.date, { content: 'View File', url: r.url }]);
+            if (animal.picture) {
+                recordsBody.unshift(['Profile Picture', '-', { content: 'View Image', url: animal.picture }]);
+            }
+
+            if (recordsBody.length > 0) {
+                 doc.setFontSize(FONT_MD);
+                doc.setFont('helvetica', 'bold');
+                doc.text('Other Records & Attachments', margin, y);
+                doc.autoTable({
+                    startY: y + 5,
+                    head: [['Record Name', 'Date', 'Link']],
+                    body: recordsBody.map(row => [row[0], row[1], row[2].content]),
+                    theme: 'grid',
+                    styles: { fontSize: FONT_SM, cellPadding: 3 },
+                    didDrawCell: (data) => {
+                        const record = recordsBody[data.row.index];
+                        if (data.column.index === 2 && record && record[2].url) {
+                            doc.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url: record[2].url });
+                        }
+                    },
+                    margin: { left: margin, right: margin }
+                });
+                y = doc.lastAutoTable.finalY + 20;
+            }
+
+            // Activity Log Section
+            const logBody = (animal.activityLog || []).map(log => [log.date, log.type, log.details]);
+            if(logBody.length > 0) {
+                if (y + 100 > doc.internal.pageSize.getHeight()) {
+                    doc.addPage();
+                    y = margin;
+                }
+                doc.setFontSize(FONT_MD);
+                doc.setFont('helvetica', 'bold');
+                doc.text('Treatment & Follow-up Log', margin, y);
+                 doc.autoTable({
+                    startY: y + 5,
+                    head: [['Date', 'Type/Note', 'Details']],
+                    body: logBody,
+                    theme: 'grid',
+                    styles: { fontSize: FONT_SM, cellPadding: 3 },
+                    margin: { left: margin, right: margin }
+                });
+            }
+
+            const fileName = `Admission_Report_${(animal.name || 'Animal').replace(/\s+/g,'_')}_${animal.code || ''}.pdf`;
+            doc.save(fileName);
+        };
+
+        // HOSPITALIZATION LOGIC
+        window.openHospitalizeModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+            // Gather existing unique hospitals used before to populate dropdown
+            const existingHospitals = [...new Set(animals.map(a => a.hospitalization?.hospitalName).filter(Boolean))];
+            const hospitalOptions = existingHospitals.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join('');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Admit to Hospital: ${esc(animal.name)} <span class="text-gray-500 font-mono">${esc(animal.code)}</span></h2>`;
+            modalBody.innerHTML = `
+                <form id="hospitalizeForm" class="space-y-4 text-sm">
+                    <div>
+                        <label class="block font-semibold">Select Hospital</label>
+                        <select id="hospSelect" class="w-full p-2 border rounded" onchange="document.getElementById('newHospDiv').style.display = this.value === 'NEW' ? 'block' : 'none'">
+                            <option value="">-- Choose Hospital --</option>
+                            ${hospitalOptions}
+                            <option value="NEW" class="font-bold text-blue-600">+ Add New Hospital</option>
+                        </select>
+                    </div>
+                    <div id="newHospDiv" style="display:none;">
+                        <label class="block font-semibold">New Hospital Name</label>
+                        <input id="newHospName" type="text" class="w-full p-2 border rounded" placeholder="Enter hospital name">
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Date of Admission/Treatment</label>
+                        <input id="hospDate" type="date" class="w-full p-2 border rounded" value="${today()}">
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Treatment Type</label>
+                        <select id="hospType" class="w-full p-2 border rounded" onchange="document.getElementById('followUpDiv').style.display = this.value === 'Hospitalized' ? 'block' : 'none'">
+                            <option value="OPD">OPD (Outpatient)</option>
+                            <option value="Hospitalized">Hospitalized (Inpatient)</option>
+                        </select>
+                    </div>
+                    <div id="followUpDiv" style="display:none;">
+                        <label class="block font-semibold">Follow-up Date</label>
+                        <input id="hospFollowUpDate" type="date" class="w-full p-2 border rounded" placeholder="Date for follow up check">
+                        <p class="text-xs text-gray-500 mt-1">You will be reminded 2 days prior to this date.</p>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Notes / Reason (optional)</label>
+                        <textarea id="hospNotes" class="w-full p-2 border rounded" placeholder="Reason for visit, symptoms, etc."></textarea>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.closeAppModal()">Cancel</button>
+                        <button type="button" class="bg-indigo-600 text-white px-4 py-2 rounded" onclick="window.performHospitalization('${animalId}')">Confirm Admission</button>
+                    </div>
+                </form>
+            `;
+
+            modal.classList.add('show');
+        };
+
+        window.performHospitalization = async (animalId) => {
+            try {
+                const animal = animals.find(a => a.id === animalId);
+                if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+                const hospSelect = document.getElementById('hospSelect').value;
+                const newHospName = document.getElementById('newHospName').value.trim();
+                const hospName = hospSelect === 'NEW' ? newHospName : hospSelect;
+                const type = document.getElementById('hospType').value;
+                const date = document.getElementById('hospDate').value || today();
+                const followUpDate = document.getElementById('hospFollowUpDate').value;
+                const notes = document.getElementById('hospNotes').value.trim();
+
+                if (!hospName) return showAppAlert('Invalid', 'Please select or enter a hospital name.');
+                if (type === 'Hospitalized' && !followUpDate) return showAppAlert('Invalid', 'Please provide a follow-up date for hospitalized animals.');
+
+                const hospitalizationData = {
+                    hospitalName: hospName,
+                    admissionDate: date,
+                    type: type,
+                };
+                if (type === 'Hospitalized') {
+                    hospitalizationData.followUpDate = followUpDate;
+                }
+
+                // Prepend new admission to history
+                const currentHistory = animal.hospitalizationHistory || [];
+                const updatedHistory = [hospitalizationData, ...currentHistory];
+
+                // Update animal's main location to reflect the hospital visit status
+                await updateDoc(doc(db, "users", userId, "animals", animalId), {
+                    location: type, // sets status to 'OPD' or 'Hospitalized'
+                    hospitalization: hospitalizationData,
+                    hospitalizationHistory: updatedHistory
+                });
+
+                // Add to activity log
+                const logDetails = `Admitted to ${hospName} for ${type}. ${notes ? 'Notes: ' + notes : ''} ${type === 'Hospitalized' ? '(Follow-up: ' + followUpDate + ')' : ''}`;
+                await addActivityLog(animalId, 'Hospital Admission', logDetails);
+
+                showAppAlert('Success', `Animal successfully admitted to ${hospName} as ${type}.`);
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, 'performing hospitalization');
+            }
+        };
+
+        window.openEditHospitalizationModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal || !animal.hospitalization) return showAppAlert('Not Found', 'Could not find hospitalization record.');
+            const hosp = animal.hospitalization;
+
+            // Gather existing unique hospitals used before to populate dropdown
+            const existingHospitals = [...new Set(animals.map(a => a.hospitalization?.hospitalName).filter(Boolean))];
+            const hasCurrentHosp = existingHospitals.includes(hosp.hospitalName);
+            
+            let hospitalOptions = existingHospitals.map(h => `<option value="${esc(h)}" ${h === hosp.hospitalName ? 'selected' : ''}>${esc(h)}</option>`).join('');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Edit Hospitalization</h2>`;
+            modalBody.innerHTML = `
+                <form id="editHospitalizeForm" class="space-y-4 text-sm">
+                    <div>
+                        <label class="block font-semibold">Select Hospital</label>
+                        <select id="editHospSelect" class="w-full p-2 border rounded" onchange="document.getElementById('editNewHospDiv').style.display = this.value === 'NEW' ? 'block' : 'none'">
+                            ${!hasCurrentHosp && hosp.hospitalName ? `<option value="${esc(hosp.hospitalName)}" selected>${esc(hosp.hospitalName)}</option>` : ''}
+                            ${hospitalOptions}
+                            <option value="NEW" class="font-bold text-blue-600">+ Add New Hospital</option>
+                        </select>
+                    </div>
+                    <div id="editNewHospDiv" style="display:none;">
+                        <label class="block font-semibold">New Hospital Name</label>
+                        <input id="editNewHospName" type="text" class="w-full p-2 border rounded" placeholder="Enter hospital name">
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Date of Admission/Treatment</label>
+                        <input id="editHospDate" type="date" class="w-full p-2 border rounded" value="${hosp.admissionDate || today()}">
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Treatment Type</label>
+                        <select id="editHospType" class="w-full p-2 border rounded" onchange="document.getElementById('editFollowUpDiv').style.display = this.value === 'Hospitalized' ? 'block' : 'none'">
+                            <option value="OPD" ${hosp.type === 'OPD' ? 'selected' : ''}>OPD (Outpatient)</option>
+                            <option value="Hospitalized" ${hosp.type === 'Hospitalized' ? 'selected' : ''}>Hospitalized (Inpatient)</option>
+                        </select>
+                    </div>
+                    <div id="editFollowUpDiv" style="display: ${hosp.type === 'Hospitalized' ? 'block' : 'none'};">
+                        <label class="block font-semibold">Follow-up Date</label>
+                        <input id="editHospFollowUpDate" type="date" class="w-full p-2 border rounded" value="${hosp.followUpDate || ''}">
+                        <p class="text-xs text-gray-500 mt-1">You will be reminded 2 days prior to this date.</p>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.openAnimalModal('${animalId}')">Back</button>
+                        <button type="button" class="bg-indigo-600 text-white px-4 py-2 rounded" onclick="window.saveEditHospitalization('${animalId}')">Save Changes</button>
+                    </div>
+                </form>
+            `;
+            modal.classList.add('show');
+        };
+
+        window.saveEditHospitalization = async (animalId) => {
+            try {
+                const animal = animals.find(a => a.id === animalId);
+                if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+                const hospSelect = document.getElementById('editHospSelect').value;
+                const newHospName = document.getElementById('editNewHospName').value.trim();
+                const hospName = hospSelect === 'NEW' ? newHospName : hospSelect;
+                const type = document.getElementById('editHospType').value;
+                const date = document.getElementById('editHospDate').value || today();
+                const followUpDate = document.getElementById('editHospFollowUpDate').value;
+
+                if (!hospName) return showAppAlert('Invalid', 'Please select or enter a hospital name.');
+                if (type === 'Hospitalized' && !followUpDate) return showAppAlert('Invalid', 'Please provide a follow-up date for hospitalized animals.');
+
+                const hospitalizationData = {
+                    hospitalName: hospName,
+                    admissionDate: date,
+                    type: type,
+                };
+                if (type === 'Hospitalized') {
+                    hospitalizationData.followUpDate = followUpDate;
+                }
+
+                let updatedHistory = [...(animal.hospitalizationHistory || [])];
+                if (updatedHistory.length > 0) {
+                    updatedHistory[0] = hospitalizationData;
+                } else {
+                    updatedHistory = [hospitalizationData];
+                }
+
+                await updateDoc(doc(db, "users", userId, "animals", animalId), {
+                    location: type, // Ensure main location matches type
+                    hospitalization: hospitalizationData,
+                    hospitalizationHistory: updatedHistory
+                });
+
+                await addActivityLog(animalId, 'Hospitalization Updated', `Updated record: ${hospName}, ${type}${type === 'Hospitalized' ? ' (Follow-up: ' + followUpDate + ')' : ''}`);
+
+                window.openAnimalModal(animalId); // re-render the modal 
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, 'updating hospitalization');
+            }
+        };
+
+        // TREAT: choose stock item & qty, auto deduct, add logs
+        window.openTreatModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+            const selectable = (stock || []).filter(s => (Number(s.quantity) || 0) > 0);
+            const options = selectable.map(s => `<option value="${s.id}" data-unit="${esc(s.unit)}" data-max="${esc(s.quantity)}">${esc(s.name)} (Available: ${esc(s.quantity)} ${esc(s.unit)})</option>`).join('');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Treat: ${esc(animal.name)} <span class="text-gray-500 font-mono">${esc(animal.code)}</span></h2>`;
+            modalBody.innerHTML = `
+                <form id="treatForm" class="space-y-4 text-sm">
+                    <div>
+                        <label class="block font-semibold">Select Stock Item</label>
+                        <select id="treatStockId" class="w-full p-2 border rounded">${options || '<option disabled>No stock available</option>'}</select>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Quantity</label>
+                        <input id="treatQty" type="number" min="1" class="w-full p-2 border rounded" placeholder="Enter quantity">
+                        <p id="treatMaxHint" class="text-xs text-gray-500 mt-1"></p>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Notes (optional)</label>
+                        <input id="treatNote" type="text" class="w-full p-2 border rounded" placeholder="Dose, route, etc.">
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.closeAppModal()">Cancel</button>
+                        <button type="button" class="bg-green-600 text-white px-4 py-2 rounded" onclick="window.performTreatment('${animalId}')">Give Item</button>
+                    </div>
+                </form>
+            `;
+
+            const stockSel = modalBody.querySelector('#treatStockId');
+            const qtyInput = modalBody.querySelector('#treatQty');
+            const maxHint  = modalBody.querySelector('#treatMaxHint');
+            const updateMax = () => {
+                const opt = stockSel.options[stockSel.selectedIndex];
+                const max = Number(opt?.dataset?.max || 0);
+                const unit = opt?.dataset?.unit || '';
+                qtyInput.max = String(max);
+                maxHint.textContent = max ? `Max available: ${max} ${unit}` : '';
+            };
+            stockSel?.addEventListener('change', updateMax);
+            updateMax();
+
+            modal.classList.add('show');
+        };
+
+        window.performTreatment = async (animalId) => {
+            try {
+                const animal = animals.find(a => a.id === animalId);
+                if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+                const stockId = document.getElementById('treatStockId')?.value;
+                const qty     = Number(document.getElementById('treatQty')?.value || 0);
+                const note    = String(document.getElementById('treatNote')?.value || '').trim();
+                if (!stockId) return showAppAlert('Invalid', 'Please select a stock item.');
+                if (!Number.isFinite(qty) || qty <= 0) return showAppAlert('Invalid', 'Please enter a valid quantity.');
+
+                const item = (stock || []).find(s => s.id === stockId);
+                if (!item) return showAppAlert('Not Found', 'Selected stock item not found.');
+                const currentQty = Number(item.quantity || 0);
+                if (qty > currentQty) return showAppAlert('Insufficient Stock', `Only ${currentQty} ${item.unit || ''} available.`);
+
+                const newQty = Math.max(0, currentQty - qty);
+                await updateDoc(doc(db, "users", userId, "stock", stockId), { quantity: newQty });
+                await addStockHistory(stockId, 'Consumed', qty, `Treatment for ${animal.name} (${animal.code || ''})` + (note ? ` - ${note}` : ''));
+                await addActivityLog(animalId, 'Treatment', `Given ${qty} ${item.unit || ''} of ${item.name}` + (note ? ` - ${note}` : ''));
+
+                showAppAlert('Success', `Treatment recorded. ${item.name}: ${qty} ${item.unit || ''} used. Remaining ${newQty}.`);
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, 'performing treatment');
+            }
+        };
+
+        // REHOME
+        window.openRehomeModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Rehome: ${esc(animal.name)}</h2>`;
+            modalBody.innerHTML = `
+                <form id="rehomeForm" class="space-y-4 text-sm">
+                    <div>
+                        <label class="block font-semibold">Rehoming Date</label>
+                        <input id="rehomeDate" type="date" class="w-full p-2 border rounded" value="${today()}">
+                    </div>
+                    <div class="space-y-4 p-4 border rounded bg-gray-50">
+                        <h3 class="font-bold text-gray-700">New Owner Details</h3>
+                        <div>
+                            <label class="block font-semibold">Name</label>
+                            <input id="rehomedOwnerName" type="text" class="w-full p-2 border rounded" placeholder="New owner name" value="${animal.dischargePlan?.ownerName || ''}">
+                        </div>
+                        <div>
+                            <label class="block font-semibold">Contact Number</label>
+                            <input id="rehomedContactNumber" type="text" class="w-full p-2 border rounded" placeholder="Contact number" value="${animal.dischargePlan?.contactNumber || ''}">
+                        </div>
+                        <div>
+                            <label class="block font-semibold">Address</label>
+                            <input id="rehomedAddress" type="text" class="w-full p-2 border rounded" placeholder="Address" value="${animal.dischargePlan?.address || ''}">
+                        </div>
+                        <div>
+                            <label class="block font-semibold">ID Number</label>
+                            <input id="rehomedIdNumber" type="text" class="w-full p-2 border rounded" placeholder="ID Number (NIC/Passport)" value="${animal.dischargePlan?.idNumber || ''}">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Notes (optional)</label>
+                        <input id="rehomeNotes" type="text" class="w-full p-2 border rounded" placeholder="Condition, advice, follow-up, etc.">
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.openAnimalModal('${animalId}')">Cancel</button>
+                        <button type="button" class="bg-teal-600 text-white px-4 py-2 rounded" onclick="window.performRehome('${animalId}')">Confirm Rehome</button>
+                    </div>
+                </form>
+            `;
+            modal.classList.add('show');
+        };
+
+        window.performRehome = async (animalId) => {
+            try {
+                const animal = animals.find(a => a.id === animalId);
+                if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+                const date  = document.getElementById('rehomeDate')?.value || today();
+                const notes = String(document.getElementById('rehomeNotes')?.value || '').trim();
+                const ownerName = document.getElementById('rehomedOwnerName')?.value || '';
+                const contactNumber = document.getElementById('rehomedContactNumber')?.value || '';
+                const address = document.getElementById('rehomedAddress')?.value || '';
+                const idNumber = document.getElementById('rehomedIdNumber')?.value || '';
+
+                // If rehoming, clear out pending hospital follow-ups
+                let hospitalizationData = animal.hospitalization || {};
+                if (hospitalizationData.followUpDate) {
+                    hospitalizationData.followUpDate = '';
+                }
+
+                // Sync with history
+                let updatedHistory = [...(animal.hospitalizationHistory || [])];
+                if (updatedHistory.length > 0) {
+                    updatedHistory[0] = { ...updatedHistory[0], followUpDate: '' };
+                }
+
+                await updateDoc(doc(db, "users", userId, "animals", animalId), {
+                    location: 'Rehomed',
+                    hospitalization: hospitalizationData,
+                    hospitalizationHistory: updatedHistory,
+                    dischargePlan: {
+                        ...(animal.dischargePlan || {}),
+                        dischargeDate: date,
+                        destination: 'Rehomed',
+                        returnedToOwner: 'No',
+                        notes: notes,
+                        ownerName: ownerName,
+                        contactNumber: contactNumber,
+                        address: address,
+                        idNumber: idNumber
+                    }
+                });
+
+                await addActivityLog(animalId, 'Rehomed', `Rehomed to ${ownerName}. ${notes}`);
+                showAppAlert('Success', 'Animal rehomed and record updated.');
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, 'performing rehome');
+            }
+        };
+
+        // DISCHARGE
+        window.openDischargeModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Discharge: ${esc(animal.name)}</h2>`;
+            modalBody.innerHTML = `
+                <form id="dischargeForm" class="space-y-4 text-sm">
+                    <div>
+                        <label class="block font-semibold">Discharge Date</label>
+                        <input id="dischargeDate" type="date" class="w-full p-2 border rounded" value="${today()}">
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Discharge Destination</label>
+                        <select id="dischargeDestination" class="w-full p-2 border rounded">
+                            <option value="Client">Returned to Owner / Client</option>
+                            <option value="Sanctuary">Return to Sanctuary</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Notes (optional)</label>
+                        <input id="dischargeNotes" type="text" class="w-full p-2 border rounded" placeholder="Condition, advice, follow-up, etc.">
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.openAnimalModal('${animalId}')">Cancel</button>
+                        <button type="button" class="bg-blue-600 text-white px-4 py-2 rounded" onclick="window.performDischarge('${animalId}')">Confirm Discharge</button>
+                    </div>
+                </form>
+            `;
+            modal.classList.add('show');
+        };
+
+        window.performDischarge = async (animalId) => {
+            try {
+                const animal = animals.find(a => a.id === animalId);
+                if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+                const date  = document.getElementById('dischargeDate')?.value || today();
+                const dest = document.getElementById('dischargeDestination')?.value || 'Client';
+                const notes = String(document.getElementById('dischargeNotes')?.value || '').trim();
+
+                let newLocation = 'Rehomed'; // Historically used for Client/Owner as well
+                if (dest === 'Sanctuary') newLocation = 'Sanctuary';
+
+                // If discharging, we should clear out pending hospital follow-ups to prevent lingering notifications
+                let hospitalizationData = animal.hospitalization || {};
+                if (hospitalizationData.followUpDate) {
+                    hospitalizationData.followUpDate = ''; // Clear follow up so they don't get bugged
+                }
+
+                // Sync with history
+                let updatedHistory = [...(animal.hospitalizationHistory || [])];
+                if (updatedHistory.length > 0) {
+                    updatedHistory[0] = { ...updatedHistory[0], followUpDate: '' };
+                }
+
+                await updateDoc(doc(db, "users", userId, "animals", animalId), {
+                    location: newLocation, // Updates main status to 'Rehomed' or 'Sanctuary'
+                    hospitalization: hospitalizationData,
+                    hospitalizationHistory: updatedHistory,
+                    dischargePlan: {
+                        ...(animal.dischargePlan || {}),
+                        dischargeDate: date,
+                        destination: dest,
+                        returnedToOwner: dest === 'Client' ? 'Yes' : 'No', // legacy compat
+                        notes: notes
+                    }
+                });
+
+                await addActivityLog(animalId, 'Discharged', `Discharged to: ${dest}. ${notes}`);
+                showAppAlert('Success', 'Animal discharged and record updated.');
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, 'performing discharge');
+            }
+        };
+
+        // DECEASED
+        window.openDeceasedModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Mark Deceased: ${esc(animal.name)}</h2>`;
+            modalBody.innerHTML = `
+                <form id="deceasedForm" class="space-y-4 text-sm">
+                     <div>
+                        <label class="block font-semibold">Date of Death</label>
+                        <input id="deceasedDate" type="date" class="w-full p-2 border rounded" value="${today()}" required>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Cause of Death</label>
+                        <input id="deceasedCause" type="text" class="w-full p-2 border rounded" placeholder="e.g., Parvovirus infection" required>
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Reported By</label>
+                        <select id="deceasedReportedBy" class="w-full p-2 border rounded">
+                            <option>Vet</option>
+                            <option>Volunteer</option>
+                            <option>Staff</option>
+                        </select>
+                    </div>
+                     <div>
+                        <label class="block font-semibold">Verified By (Vet)</label>
+                        <input id="deceasedVerifiedBy" type="text" class="w-full p-2 border rounded" placeholder="Name of vet if applicable">
+                    </div>
+                    <div>
+                        <label class="block font-semibold">Notes / Description</label>
+                        <textarea id="deceasedNotes" class="w-full p-2 border rounded" placeholder="Narrative details..."></textarea>
+                    </div>
+                     <div>
+                        <label class="block font-semibold">Attachment (optional)</label>
+                        <input id="deceasedAttachment" type="file" class="w-full text-xs">
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.openAnimalModal('${animalId}')">Cancel</button>
+                        <button type="button" class="bg-gray-800 text-white px-4 py-2 rounded" onclick="window.performMarkDeceased('${animalId}')">Confirm</button>
+                    </div>
+                </form>
+            `;
+            modal.classList.add('show');
+        };
+
+        window.performMarkDeceased = async (animalId) => {
+            try {
+                const animal = animals.find(a => a.id === animalId);
+                if (!animal) return showAppAlert('Not Found', 'Could not find this animal.');
+
+                const deceasedData = {
+                    date: document.getElementById('deceasedDate')?.value || today(),
+                    cause: document.getElementById('deceasedCause')?.value || 'Unknown',
+                    reportedBy: document.getElementById('deceasedReportedBy')?.value || 'Unknown',
+                    verifiedBy: document.getElementById('deceasedVerifiedBy')?.value || '',
+                    notes: document.getElementById('deceasedNotes')?.value || ''
+                };
+
+                const attachmentFile = document.getElementById('deceasedAttachment')?.files[0];
+                if (attachmentFile) {
+                    if (!validateFileSize(attachmentFile)) return;
+                    const base64 = await fileToBase64(attachmentFile);
+                    const url = await uploadFile(base64, `animals/${animalId}/deceased_${attachmentFile.name}`);
+                    deceasedData.attachmentUrl = url;
+                }
+
+                // If marked deceased, remove pending hospital follow-ups to stop notifications
+                let hospitalizationData = animal.hospitalization || {};
+                if (hospitalizationData.followUpDate) {
+                    hospitalizationData.followUpDate = ''; 
+                }
+
+                // Sync with history
+                let updatedHistory = [...(animal.hospitalizationHistory || [])];
+                if (updatedHistory.length > 0) {
+                    updatedHistory[0] = { ...updatedHistory[0], followUpDate: '' };
+                }
+
+                await updateDoc(doc(db, "users", userId, "animals", animalId), {
+                    location: 'Deceased',
+                    status: 'deceased_record',
+                    hospitalization: hospitalizationData,
+                    hospitalizationHistory: updatedHistory,
+                    deceased: deceasedData
+                });
+                await addActivityLog(animalId, 'Deceased', `Date: ${deceasedData.date}. Cause: ${deceasedData.cause}`);
+                showAppAlert('Updated', 'Animal marked as deceased.');
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, 'marking deceased');
+            }
+        };
+        
+        // --- AUTHENTICATION ---
+        const renderLoginForm = () => {
+            authContent.innerHTML = `
+                <h2 class="text-2xl font-bold text-center mb-6">Login</h2>
+                <form id="login-form" class="space-y-4">
+                    <input type="email" id="login-email" placeholder="Email" class="w-full px-4 py-2 border rounded-md" required>
+                    <input type="password" id="login-password" placeholder="Password" class="w-full px-4 py-2 border rounded-md" required>
+                    <button type="submit" class="w-full bg-blue-500 text-white py-2 rounded-md hover:bg-blue-600">Login</button>
+                </form>
+                <p class="text-center text-sm mt-4">Don't have an account? <a href="#" id="show-signup" class="text-blue-500">Sign up</a></p>
+            `;
+            document.getElementById('login-form').addEventListener('submit', handleLogin);
+            document.getElementById('show-signup').addEventListener('click', (e) => { e.preventDefault(); renderSignupForm(); });
+        };
+        
+        const renderSignupForm = () => {
+             authContent.innerHTML = `
+                <h2 class="text-2xl font-bold text-center mb-6">Sign Up</h2>
+                <form id="signup-form" class="space-y-4">
+                    <input type="email" id="signup-email" placeholder="Email" class="w-full px-4 py-2 border rounded-md" required>
+                    <input type="password" id="signup-password" placeholder="Password" class="w-full px-4 py-2 border rounded-md" required>
+                    <button type="submit" class="w-full bg-green-500 text-white py-2 rounded-md hover:bg-green-600">Create Account</button>
+                </form>
+                <p class="text-center text-sm mt-4">Already have an account? <a href="#" id="show-login" class="text-blue-500">Login</a></p>
+            `;
+            document.getElementById('signup-form').addEventListener('submit', handleSignUp);
+            document.getElementById('show-login').addEventListener('click', (e) => { e.preventDefault(); renderLoginForm(); });
+        };
+
+        const handleLogin = (e) => {
+            e.preventDefault();
+            authError.textContent = '';
+            const email = document.getElementById('login-email').value;
+            const password = document.getElementById('login-password').value;
+            signInWithEmailAndPassword(auth, email, password)
+                .catch(error => { authError.textContent = error.message; });
+        };
+
+        const handleSignUp = (e) => {
+            e.preventDefault();
+            authError.textContent = '';
+            const email = document.getElementById('signup-email').value;
+            const password = document.getElementById('signup-password').value;
+            createUserWithEmailAndPassword(auth, email, password)
+                 .catch(error => { authError.textContent = error.message; });
+        };
+
+        const handleLogout = () => {
+            signOut(auth).catch(error => console.error("Logout Error:", error));
+        };
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                userId = user.uid;
+                authContainer.classList.add('hidden');
+                dashboardContainer.classList.remove('hidden');
+                loadingOverlay.style.display = 'flex';
+                errorContainer.innerHTML = '';
+                const storageOK = await testStorageWriteRead();
+                if (storageOK) {
+                    initDashboard();
+                } else {
+                    loadingOverlay.style.display = 'none';
+                }
+            } else {
+                userId = null;
+                permissionErrorShown = false; // Reset flag on logout
+                unsubscribeListeners.forEach(unsub => unsub());
+                unsubscribeListeners = [];
+                animals = []; stock = []; workers = []; vehicles = []; donations = []; monthlyCosts = []; monthlyPrograms = []; outbreaks = []; stockHistory = [];
+                dashboardContainer.classList.add('hidden');
+                authContainer.classList.remove('hidden');
+                renderLoginForm();
+                loadingOverlay.style.display = 'none';
+            }
+        });
+
+        // --- ANIMAL FUNCTIONS ---
+        function setupAnimalDashboard() {
+            const container = document.getElementById('animals');
+            if (!container) return;
+            container.innerHTML = `
+                <div class="bg-white rounded-b-lg shadow-md p-4 mb-8">
+                    <div class="flex flex-wrap gap-4 justify-between items-center">
+                        <div class="flex flex-wrap gap-4 items-center flex-grow">
+                            <input type="text" id="searchInput" class="w-full sm:w-auto p-3 pl-10 border rounded-lg flex-grow min-w-[200px]" placeholder="Search by name, appointment no, microchip...">
+                            <select id="filterAnimalType" class="w-full sm:w-auto p-3 border rounded-lg flex-grow min-w-[200px]">
+                                <option value="All">All Animals</option>
+                                <option value="Domestic">Domestic Animals</option>
+                                <option value="Farm">Farm Animals</option>
+                                <option value="Wild">Wild Animals</option>
+                            </select>
+                            <select id="filterAnimalLocation" class="w-full sm:w-auto p-3 border rounded-lg flex-grow min-w-[200px]">
+                                <option value="All">All Statuses</option>
+                                <option value="Sanctuary">In Sanctuary</option>
+                                <option value="Hospitalized">Hospitalized</option>
+                                <option value="OPD">OPD Treated</option>
+                                <option value="Rehomed">Rehomed</option>
+                                <option value="Deceased">Deceased</option>
+                                <option value="Deleted">Deleted Records</option>
+                            </select>
+                        </div>
+                        <div class="flex gap-4">
+                            <button onclick="window.openAddEditAnimalModal()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Admit Animal</button>
+                        </div>
+                    </div>
+                     <div id="animal-summary-bar" class="mt-4 text-sm font-semibold text-gray-700"></div>
+                </div>
+                <div id="animalGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6"></div>
+            `;
+            document.getElementById('filterAnimalType').addEventListener('change', renderAnimalGrid);
+            document.getElementById('filterAnimalLocation').addEventListener('change', renderAnimalGrid);
+            document.getElementById('searchInput').addEventListener('input', debounce(renderAnimalGrid, 200));
+        }
+
+        function renderAnimalGrid() {
+            const typeFilter = document.getElementById('filterAnimalType').value;
+            const locationFilter = document.getElementById('filterAnimalLocation').value;
+            const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+            
+            const filteredAnimals = animals.filter(animal => {
+                const searchMatch = (animal.name?.toLowerCase().includes(searchTerm) || animal.code?.toLowerCase().includes(searchTerm) || animal.microchipNo?.toLowerCase().includes(searchTerm) || animal.serialNo?.toLowerCase().includes(searchTerm));
+                const typeMatch = (typeFilter === 'All') || (animal.type === typeFilter);
+
+                if (locationFilter === 'Deleted') {
+                    return animal.status === 'deleted' && searchMatch && typeMatch;
+                }
+                if (animal.status === 'deleted') return false;
+
+                const locationMatch = (locationFilter === 'All') || (animal.location === locationFilter);
+                return locationMatch && searchMatch && typeMatch;
+            });
+            
+            const grid = document.getElementById('animalGrid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            filteredAnimals.forEach(animal => {
+                const card = document.createElement('div');
+                card.className = 'bg-white rounded-lg shadow-md p-4 flex flex-col items-center text-center cursor-pointer hover:shadow-lg transition';
+                
+                const needsUpdate = ['Sanctuary', 'Hospitalized', 'Isolation Area'].includes(animal.location) && (() => {
+                    if (!animal.activityLog || animal.activityLog.length === 0) return true; // Needs an initial log
+                    const lastLogDate = new Date(animal.activityLog[0].date); // Logs are prepended, so first is latest
+                    const today = new Date();
+                    const diffTime = Math.abs(today - lastLogDate);
+                    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+                    return diffDays > 14;
+                })();
+
+                card.innerHTML = `
+                    <img src="${animal.picture || 'https://placehold.co/200x200/cccccc/333333?text=No+Image'}" alt="${esc(animal.name)}" class="w-24 h-24 rounded-full object-cover mb-2" onerror="this.onerror=null;this.src='https://placehold.co/200x200/cccccc/333333?text=No+Image';">
+                    <h3 class="text-lg font-bold text-gray-800 flex items-center justify-center">
+                        ${esc(animal.name)}
+                        ${needsUpdate ? '<span class="ml-2 w-3 h-3 bg-red-500 rounded-full" title="Bi-weekly update overdue"></span>' : ''}
+                    </h3>
+                    <p class="text-xs text-gray-400 font-mono mb-1">${esc(animal.code)}</p>
+                    <p class="text-xs text-gray-500">${esc(animal.caseNumber)}</p>
+                    <span class="mt-2 px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(animal.location)}">${esc(animal.location)}</span>
+                `;
+                card.addEventListener('click', () => window.openAnimalModal(animal.id));
+                grid.appendChild(card);
+            });
+
+            // Update summary bar
+            const summaryBar = document.getElementById('animal-summary-bar');
+            if (summaryBar) {
+                const typeText = typeFilter === 'All' ? 'Animals' : `${esc(typeFilter)} Animals`;
+                const locationText = locationFilter === 'All' ? '' : `in ${esc(locationFilter)}`;
+                summaryBar.textContent = `Showing ${filteredAnimals.length} ${typeText} ${locationText}`;
+            }
+        }
+        
+        window.openAnimalModal = (animalId) => {
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal) return;
+
+            const renderDetail = (label, value) => value ? `<p><strong>${esc(label)}:</strong> ${esc(value)}</p>` : '';
+            
+            const deceasedInfo = animal.location === 'Deceased' && animal.deceased ? `
+                <div class="bg-red-50 p-3 rounded-lg text-sm mt-4">
+                    <h4 class="font-bold text-red-800 mb-2">Deceased Information</h4>
+                    <p><strong>Date of Death:</strong> ${esc(animal.deceased.date)}</p>
+                    <p><strong>Cause of Death:</strong> ${esc(animal.deceased.cause)}</p>
+                    <p><strong>Reported By:</strong> ${esc(animal.deceased.reportedBy)}</p>
+                    ${animal.deceased.verifiedBy ? `<p><strong>Verified By:</strong> ${esc(animal.deceased.verifiedBy)}</p>` : ''}
+                    ${animal.deceased.notes ? `<p><strong>Notes:</strong> ${esc(animal.deceased.notes)}</p>` : ''}
+                    ${animal.deceased.attachmentUrl ? `<p><strong>Attachment:</strong> <a href="${animal.deceased.attachmentUrl}" target="_blank" class="text-blue-500">View File</a></p>` : ''}
+                </div>
+            ` : '';
+            
+            const followUpLog = (animal.followUps || []).map(f => `
+                <tr class="border-b">
+                    <td class="py-2 px-3">${esc(f.date)}</td>
+                    <td class="py-2 px-3">${esc(f.checkType)}</td>
+                    <td class="py-2 px-3">${esc(f.outcome)}</td>
+                    <td class="py-2 px-3">${esc(f.contactedBy)}</td>
+                </tr>`).join('');
+
+
+            modalHeader.innerHTML = `<div class="flex justify-between items-center w-full">
+                <div>
+                    <h2 class="text-3xl font-bold text-gray-800">${esc(animal.name)} <span class="font-mono text-lg text-gray-400">${esc(animal.code)}</span></h2>
+                    <p class="text-sm text-gray-500">${esc(animal.caseNumber) || 'No Case Number'}</p>
+                </div>
+                <div class="flex gap-2 flex-wrap no-print">
+                    <button onclick="window.print()" class="bg-gray-600 text-white px-3 py-1 rounded text-sm hover:bg-gray-700">Print</button>
+                    <button onclick="window.generateAdmissionReport('${animal.id}')" class="bg-purple-500 text-white px-3 py-1 rounded text-sm hover:bg-purple-600">PDF</button>
+                    <button onclick="window.openTreatModal('${animal.id}')" class="bg-green-500 text-white px-3 py-1 rounded text-sm hover:bg-green-600">Treat</button>
+                    <!-- NEW HOSPITALIZE BUTTON -->
+                    <button onclick="window.openHospitalizeModal('${animal.id}')" class="bg-indigo-500 text-white px-3 py-1 rounded text-sm hover:bg-indigo-600">Hospitalize</button>
+                    <button onclick="window.openDischargeModal('${animal.id}')" class="bg-blue-500 text-white px-3 py-1 rounded text-sm hover:bg-blue-600">Discharge</button>
+                    <button onclick="window.openRehomeModal('${animal.id}')" class="bg-teal-500 text-white px-3 py-1 rounded text-sm hover:bg-teal-600">Rehome</button>
+                    <button onclick="window.openDeceasedModal('${animal.id}')" class="bg-gray-500 text-white px-3 py-1 rounded text-sm hover:bg-gray-600">Deceased</button>
+                    <button onclick="window.openAddEditAnimalModal('${animal.id}')" class="bg-yellow-500 text-white px-3 py-1 rounded text-sm hover:bg-yellow-600">Edit</button>
+                </div>
+            </div>`;
+            modalBody.innerHTML = `
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+                    <div>
+                         <img id="animalModalPic" src="${animal.picture || 'https://placehold.co/200x200/cccccc/333333?text=No+Image'}" class="w-full h-auto rounded-lg object-cover" onerror="this.onerror=null;this.src='https://placehold.co/200x200/cccccc/333333?text=No+Image';">
+                    </div>
+                    <div class="md:col-span-2 space-y-2 text-sm">
+                        ${renderDetail('Appointment No', animal.code)}
+                        ${renderDetail('Microchip No', animal.microchipNo)}
+                        ${renderDetail('Serial No', animal.serialNo)}
+                        ${renderDetail('Species', animal.species)}
+                        ${renderDetail('Sex', animal.sex)}
+                        ${renderDetail('Age', animal.age)}
+                        ${renderDetail('Status', animal.location)}
+                        
+                        ${animal.hospitalization && ['Hospitalized', 'OPD'].includes(animal.location) ? `
+                            <div class="bg-indigo-50 p-3 rounded border border-indigo-100 mt-2 relative">
+                                <div class="flex justify-between items-center mb-2">
+                                    <p class="font-semibold text-indigo-800">Current Hospitalization / OPD</p>
+                                    <button onclick="window.openEditHospitalizationModal('${animal.id}')" class="text-indigo-600 hover:text-indigo-800 text-xs font-bold underline flex items-center gap-1">
+                                        <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"></path></svg>
+                                        Edit Record
+                                    </button>
+                                </div>
+                                ${renderDetail('Hospital', animal.hospitalization.hospitalName)}
+                                ${renderDetail('Admission Date', animal.hospitalization.admissionDate)}
+                                ${renderDetail('Type', animal.hospitalization.type)}
+                                ${animal.hospitalization.followUpDate ? renderDetail('Follow-Up Due', animal.hospitalization.followUpDate) : ''}
+                                
+                                <div class="mt-3 pt-2 border-t border-indigo-100 flex gap-2">
+                                    <button onclick="window.openDischargeModal('${animal.id}')" class="bg-blue-100 text-blue-700 border border-blue-200 px-3 py-1 rounded text-xs hover:bg-blue-200 font-semibold shadow-sm transition-colors">Discharge</button>
+                                    <button onclick="window.openDeceasedModal('${animal.id}')" class="bg-red-100 text-red-700 border border-red-200 px-3 py-1 rounded text-xs hover:bg-red-200 font-semibold shadow-sm transition-colors">Mark Deceased</button>
+                                </div>
+                            </div>
+                        ` : ''}
+
+                        ${animal.location === 'Rehomed' ? renderDetail('Discharge Date', animal.dischargePlan?.dischargeDate) : ''}
+                        ${animal.location === 'Rehomed' ? renderDetail('Destination', animal.dischargePlan?.destination) : ''}
+                        ${animal.location === 'Rehomed' && animal.dischargePlan?.destination === 'Rehomed' ? `
+                            <div class="mt-2 p-2 bg-blue-50 border border-blue-100 rounded">
+                                <p class="font-semibold text-blue-800 mb-1">New Owner Details</p>
+                                ${renderDetail('Name', animal.dischargePlan?.ownerName)}
+                                ${renderDetail('Contact', animal.dischargePlan?.contactNumber)}
+                                ${renderDetail('Address', animal.dischargePlan?.address)}
+                                ${renderDetail('ID Number', animal.dischargePlan?.idNumber)}
+                            </div>
+                        ` : ''}
+                        ${deceasedInfo}
+                    </div>
+                </div>
+                <div class="space-y-2">
+                    <div class="border rounded-lg">
+                        <div class="collapsible-header bg-gray-100 p-3 font-bold" onclick="this.nextElementSibling.classList.toggle('open')">Admission Summary</div>
+                        <div class="collapsible-content p-3 text-sm">
+                            ${renderDetail('Admitted By', animal.clientName)}
+                            ${renderDetail('Sanctuary Admission', animal.admissionContext?.sanctuaryAdmissionDate || animal.admissionContext?.admissionDate)}
+                            ${renderDetail('Hospital Admission', animal.admissionContext?.hospitalAdmissionDate)}
+                            ${renderDetail('Reason for Admission', animal.admissionContext?.reason)}
+                            ${renderDetail('Condition on Arrival', animal.admissionContext?.condition)}
+                        </div>
+                    </div>
+                    <div class="border rounded-lg">
+                        <div class="collapsible-header bg-gray-100 p-3 font-bold" onclick="this.nextElementSibling.classList.toggle('open')">Medical & Screening Details</div>
+                        <div class="collapsible-content p-3 text-sm">
+                            <p><strong>Vaccinations:</strong> 
+                                Rabies: ${animal.vaccination?.rabiesGiven ? '☑' : '☐'} | 
+                                Parvo: ${animal.vaccination?.parvoGiven ? '☑' : '☐'} | 
+                                DHL: ${animal.vaccination?.dhlGiven ? '☑' : '☐'}
+                            </p>
+                            <p><strong>Screenings:</strong> 
+                                Amputee: ${animal.screening?.amputee || 'N/A'} | 
+                                Paralysis: ${animal.screening?.paralysis || 'N/A'} | 
+                                Ticks: ${animal.screening?.ticks || 'N/A'}
+                            </p>
+                             ${renderDetail('Current Medications', animal.medical?.medications)}
+                             ${renderDetail('Castrated/Spayed', animal.screening?.castrated)}
+                             ${renderDetail('Weight', animal.medical?.weight)}
+                             ${renderDetail('Diet', animal.medical?.diet)}
+                             ${renderDetail('Initial Vet Note', animal.medical?.initialVetNote)}
+                        </div>
+                    </div>
+                    <div class="border rounded-lg">
+                        <div class="collapsible-header bg-gray-100 p-3 font-bold" onclick="this.nextElementSibling.classList.toggle('open')">Treatment & Follow-up Log (Bi-weekly)</div>
+                        <div class="collapsible-content p-3">
+                            <ul class="space-y-2 max-h-60 overflow-y-auto">${(animal.activityLog || []).map(log => `
+                                <li class="bg-gray-50 p-3 rounded-lg text-sm">
+                                    <p><span class="font-semibold">${esc(log.date)} - ${esc(log.type)}:</span> ${esc(log.details)}
+                                    ${log.attachment ? `<a href="${log.attachment.url}" target="_blank" class="text-blue-500 ml-2">(${log.attachment.name})</a>` : ''}
+                                    </p>
+                                </li>`).join('') || '<p class="text-gray-500">No logs yet.</p>'}
+                            </ul>
+                            <p class="text-xs text-gray-400 mt-2">Reminder: Bi-weekly updates are required for animals in care.</p>
+                        </div>
+                    </div>
+                     ${animal.location === 'Rehomed' ? `
+                    <div class="border rounded-lg">
+                        <div class="collapsible-header bg-gray-100 p-3 font-bold" onclick="this.nextElementSibling.classList.toggle('open')">Post-Rehoming Follow-up</div>
+                        <div class="collapsible-content p-3">
+                             <table class="min-w-full bg-white text-sm">
+                                <thead class="bg-gray-200"><tr><th>Date</th><th>Check Type</th><th>Outcome</th><th>Contacted By</th></tr></thead>
+                                <tbody>${followUpLog}</tbody>
+                            </table>
+                        </div>
+                    </div>` : ''}
+                    <div class="border rounded-lg">
+                        <div class="collapsible-header bg-gray-100 p-3 font-bold" onclick="this.nextElementSibling.classList.toggle('open')">Behavioral Assessment</div>
+                        <div class="collapsible-content p-3 text-sm">
+                             ${renderDetail('Friendliness', animal.behavior?.friendliness)}
+                             ${renderDetail('Vocalization', animal.behavior?.vocalization)}
+                             ${renderDetail('Temperament', animal.behavior?.temperament)}
+                             ${renderDetail('Notes', animal.behavior?.notes)}
+                        </div>
+                    </div>
+                    <div class="border rounded-lg">
+                        <div class="collapsible-header bg-gray-100 p-3 font-bold" onclick="this.nextElementSibling.classList.toggle('open')">Records & Attachments</div>
+                        <div class="collapsible-content p-3">
+                            <ul class="space-y-2">${(animal.records || []).map(record => `
+                                <li class="bg-gray-50 p-2 rounded-lg text-sm flex justify-between items-center">
+                                    <span><strong>${esc(record.name)}</strong> (${esc(record.date)})</span>
+                                    <a href="${record.url}" target="_blank" class="text-blue-500 hover:underline">View File</a>
+                                </li>`).join('') || '<p class="text-gray-500">No records uploaded.</p>'}
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            `;
+            modal.classList.add('show');
+        }
+
+        window.openAddEditAnimalModal = (animalId = null) => {
+            const animal = animalId ? animals.find(a => a.id === animalId) : { screening: {}, vaccination: {}, admissionContext: {}, behavior: {}, medical: {} };
+            const isEdit = animalId !== null;
+            
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">${isEdit ? `Edit Details for ${esc(animal.name)}` : 'Admit New Animal'}</h2>`;
+            modalBody.innerHTML = `
+                <form id="animalForm" class="space-y-4 text-sm">
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Basic Information</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                             <div class="flex flex-col items-center justify-center">
+                                <img id="picturePreview" src="${animal.picture || 'https://placehold.co/150x150/e2e8f0/333333?text=Select+Image'}" alt="Animal Picture" class="w-32 h-32 rounded-lg object-cover mb-2 border">
+                                <input type="file" name="pictureFile" id="pictureFile" accept="image/*" class="text-xs w-full">
+                            </div>
+                            <div class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div><label class="font-semibold">Name</label><input type="text" name="name" class="w-full p-2 border rounded mt-1" value="${animal.name || ''}"></div>
+                                <div><label class="font-semibold">Appointment No</label><input type="text" name="code" class="w-full p-2 border rounded mt-1" value="${animal.code || ''}"></div>
+                                <div><label class="font-semibold">Microchip No</label><input type="text" name="microchipNo" class="w-full p-2 border rounded mt-1" value="${animal.microchipNo || ''}"></div>
+                                <div><label class="font-semibold">Serial No</label><input type="text" name="serialNo" class="w-full p-2 border rounded mt-1" value="${animal.serialNo || ''}"></div>
+                                <div><label class="font-semibold">Client Name</label><input type="text" name="clientName" class="w-full p-2 border rounded mt-1" value="${animal.clientName || ''}"></div>
+                                <div><label class="font-semibold">Client Contact</label><input type="text" name="clientContact" class="w-full p-2 border rounded mt-1" value="${animal.clientContact || ''}"></div>
+                                <div><label class="font-semibold">Animal Type</label><select name="type" class="w-full p-2 border rounded mt-1"><option value="Domestic" ${animal.type === 'Domestic' ? 'selected': ''}>Domestic</option><option value="Farm" ${animal.type === 'Farm' ? 'selected': ''}>Farm</option><option value="Wild" ${animal.type === 'Wild' ? 'selected': ''}>Wild</option></select></div>
+                                <div><label class="font-semibold">Species</label><input type="text" name="species" class="w-full p-2 border rounded mt-1" value="${animal.species || ''}"></div>
+                                <div><label class="font-semibold">Breed</label><input type="text" name="breed" class="w-full p-2 border rounded mt-1" value="${animal.breed || ''}"></div>
+                                <div><label class="font-semibold">Sex</label><select name="sex" class="w-full p-2 border rounded mt-1"><option ${animal.sex==='Male'?'selected':''}>Male</option><option ${animal.sex==='Female'?'selected':''}>Female</option><option ${animal.sex==='Unknown'?'selected':''}>Unknown</option></select></div>
+                                <div><label class="font-semibold">Approx. Age</label><input type="number" name="age" class="w-full p-2 border rounded mt-1" value="${animal.age || ''}"></div>
+                                <div><label class="font-semibold">Color/Markings</label><input type="text" name="markings" class="w-full p-2 border rounded mt-1" value="${animal.markings || ''}"></div>
+                                <div><label class="font-semibold">Current Location Status</label><select name="location" id="location" class="w-full p-2 border rounded mt-1">${['Sanctuary', 'Hospitalized', 'OPD', 'Isolation Area', 'Rehomed'].map(o => `<option ${animal.location === o ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
+                            </div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Rehoming / Discharge Details</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div><label class="font-semibold">Discharge Date</label><input type="date" name="dischargePlan[dischargeDate]" class="w-full p-2 border rounded mt-1" value="${animal.dischargePlan?.dischargeDate || ''}"></div>
+                            <div><label class="font-semibold">Destination</label><select name="dischargePlan[destination]" class="w-full p-2 border rounded mt-1"><option value="">-- Select --</option><option value="Client" ${animal.dischargePlan?.destination === 'Client' ? 'selected' : ''}>Returned to Owner / Client</option><option value="Rehomed" ${animal.dischargePlan?.destination === 'Rehomed' ? 'selected' : ''}>Rehomed (New Owner)</option><option value="Sanctuary" ${animal.dischargePlan?.destination === 'Sanctuary' ? 'selected' : ''}>Return to Sanctuary</option></select></div>
+                            <div><label class="font-semibold">New Owner Name</label><input type="text" name="dischargePlan[ownerName]" class="w-full p-2 border rounded mt-1" value="${animal.dischargePlan?.ownerName || ''}"></div>
+                            <div><label class="font-semibold">Contact Number</label><input type="text" name="dischargePlan[contactNumber]" class="w-full p-2 border rounded mt-1" value="${animal.dischargePlan?.contactNumber || ''}"></div>
+                            <div class="md:col-span-2"><label class="font-semibold">Address</label><input type="text" name="dischargePlan[address]" class="w-full p-2 border rounded mt-1" value="${animal.dischargePlan?.address || ''}"></div>
+                            <div><label class="font-semibold">ID Number</label><input type="text" name="dischargePlan[idNumber]" class="w-full p-2 border rounded mt-1" value="${animal.dischargePlan?.idNumber || ''}"></div>
+                            <div class="md:col-span-2"><label class="font-semibold">Notes</label><input type="text" name="dischargePlan[notes]" class="w-full p-2 border rounded mt-1" value="${animal.dischargePlan?.notes || ''}"></div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Admission Summary</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div><label class="font-semibold">Admission Date - Sanctuary</label><input type="date" name="admissionContext[sanctuaryAdmissionDate]" class="w-full p-2 border rounded mt-1" value="${animal.admissionContext?.sanctuaryAdmissionDate || animal.admissionContext?.admissionDate || today()}"></div>
+                            <div><label class="font-semibold">Admission Date - Hospital</label><input type="date" name="admissionContext[hospitalAdmissionDate]" class="w-full p-2 border rounded mt-1" value="${animal.admissionContext?.hospitalAdmissionDate || ''}"></div>
+                            <div><label class="font-semibold">Condition on Arrival</label><select name="admissionContext[condition]" class="w-full p-2 border rounded mt-1"><option ${animal.admissionContext?.condition==='Critical'?'selected':''}>Critical</option><option ${animal.admissionContext?.condition==='Stable'?'selected':''}>Stable</option><option ${animal.admissionContext?.condition==='Recovering'?'selected':''}>Recovering</option></select></div>
+                            <div class="md:col-span-3"><label class="font-semibold">Reason for Admission</label><textarea name="admissionContext[reason]" class="w-full p-2 border rounded mt-1">${animal.admissionContext?.reason || ''}</textarea></div>
+                        </div>
+                    </fieldset>
+                     <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Medical Details</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                             <div class="md:col-span-2"><label>Current Medications</label><textarea name="medical[medications]" class="w-full p-2 border rounded mt-1">${animal.medical?.medications || ''}</textarea></div>
+                            <div><label>Weight (e.g., 15 kg)</label><input name="medical[weight]" type="text" class="w-full p-2 border rounded mt-1" value="${animal.medical?.weight || ''}"></div>
+                            <div><label>Diet</label><input name="medical[diet]" type="text" class="w-full p-2 border rounded mt-1" value="${animal.medical?.diet || ''}"></div>
+                        </div>
+                    </fieldset>
+                    
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Health & Screening</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div><label>Amputee</label><select name="screening[amputee]" class="w-full p-2 border rounded mt-1"><option ${animal.screening?.amputee==='No'?'selected':''}>No</option><option ${animal.screening?.amputee==='Yes'?'selected':''}>Yes</option></select></div>
+                            <div><label>Paralysis</label><select name="screening[paralysis]" class="w-full p-2 border rounded mt-1"><option ${animal.screening?.paralysis==='No'?'selected':''}>No</option><option ${animal.screening?.paralysis==='Yes'?'selected':''}>Yes</option></select></div>
+                            <div><label>Ticks</label><select name="screening[ticks]" class="w-full p-2 border rounded mt-1"><option ${animal.screening?.ticks==='None'?'selected':''}>None</option><option ${animal.screening?.ticks==='Treated'?'selected':''}>Treated</option><option ${animal.screening?.ticks==='Severe'?'selected':''}>Severe</option></select></div>
+                            <div><label>Castrated/Spayed</label><select name="screening[castrated]" class="w-full p-2 border rounded mt-1"><option ${animal.screening?.castrated==='No'?'selected':''}>No</option><option ${animal.screening?.castrated==='Yes'?'selected':''}>Yes</option></select></div>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Vaccination History</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-2 items-center">
+                            <label class="font-semibold">Rabies</label>
+                            <input type="date" name="vaccination[rabiesDate]" class="p-2 border rounded" value="${animal.vaccination?.rabiesDate || ''}">
+                            <label class="flex items-center"><input type="checkbox" name="vaccination[rabiesGiven]" class="h-4 w-4" ${animal.vaccination?.rabiesGiven ? 'checked' : ''}> <span class="ml-2">Given</span></label>
+                            
+                            <label class="font-semibold">Parvo</label>
+                            <input type="date" name="vaccination[parvoDate]" class="p-2 border rounded" value="${animal.vaccination?.parvoDate || ''}">
+                            <label class="flex items-center"><input type="checkbox" name="vaccination[parvoGiven]" class="h-4 w-4" ${animal.vaccination?.parvoGiven ? 'checked' : ''}> <span class="ml-2">Given</span></label>
+                            
+                            <label class="font-semibold">DHL</label>
+                             <input type="date" name="vaccination[dhlDate]" class="p-2 border rounded" value="${animal.vaccination?.dhlDate || ''}">
+                            <label class="flex items-center"><input type="checkbox" name="vaccination[dhlGiven]" class="h-4 w-4" ${animal.vaccination?.dhlGiven ? 'checked' : ''}> <span class="ml-2">Given</span></label>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Behavioral Assessment</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div><label class="font-semibold">Friendliness</label><select name="behavior[friendliness]" class="w-full p-2 border rounded mt-1"><option ${animal.behavior?.friendliness === 'Friendly' ? 'selected' : ''}>Friendly</option><option ${animal.behavior?.friendliness === 'Shy' ? 'selected' : ''}>Shy</option><option ${animal.behavior?.friendliness === 'Aggressive' ? 'selected' : ''}>Aggressive</option></select></div>
+                            <div><label class="font-semibold">Vocalization</label><select name="behavior[vocalization]" class="w-full p-2 border rounded mt-1"><option ${animal.behavior?.vocalization === 'Quiet' ? 'selected' : ''}>Quiet</option><option ${animal.behavior?.vocalization === 'Moderate' ? 'selected' : ''}>Moderate</option><option ${animal.behavior?.vocalization === 'Loud' ? 'selected' : ''}>Loud</option></select></div>
+                             <div><label class="font-semibold">Temperament</label><select name="behavior[temperament]" class="w-full p-2 border rounded mt-1"><option ${animal.behavior?.temperament === 'Calm' ? 'selected' : ''}>Calm</option><option ${animal.behavior?.temperament === 'Anxious' ? 'selected' : ''}>Anxious</option><option ${animal.behavior?.temperament === 'Playful' ? 'selected' : ''}>Playful</option></select></div>
+                            <div class="md:col-span-3"><label class="font-semibold">Notes</label><textarea name="behavior[notes]" class="w-full p-2 border rounded mt-1">${animal.behavior?.notes || ''}</textarea></div>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Initial Vet Evaluation</legend>
+                        <div>
+                            <label class="font-semibold">Note Text</label>
+                            <textarea name="medical[initialVetNote]" class="w-full p-2 border rounded mt-1">${animal.medical?.initialVetNote || ''}</textarea>
+                        </div>
+                        <div class="mt-4">
+                            <label class="block font-semibold">Upload Initial Vet Report File (PDF/Image)</label>
+                            <input type="file" name="initialVetNoteFile" class="w-full p-1 border rounded mt-1 text-xs">
+                            ${isEdit ? '<p class="text-xs text-gray-500 mt-1">Uploading a new file will replace any existing "Initial Vet Report".</p>' : ''}
+                        </div>
+                    </fieldset>
+                    
+                    ${isEdit ? `
+                     <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Post-Rehoming Follow-up</legend>
+                        <div id="followUpsList">${(animal.followUps||[]).map((f, i) => `
+                            <div class="bg-gray-100 p-2 rounded mb-2">
+                            <p><strong>${f.date} (${f.checkType}):</strong> ${f.outcome} - by ${f.contactedBy}</p>
+                            </div>
+                        `).join('')}</div>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-2 items-end">
+                            <input type="date" id="followUpDate" class="p-2 border rounded" value="${today()}">
+                            <input type="text" id="followUpType" class="p-2 border rounded" placeholder="Phone check/Home visit">
+                            <input type="text" id="followUpOutcome" class="p-2 border rounded" placeholder="Outcome">
+                            <input type="text" id="followUpContact" class="p-2 border rounded" placeholder="Contacted By">
+                        </div>
+                         <button type="button" onclick="window.addFollowUp('${animalId}')" class="bg-blue-500 text-white px-3 py-1 mt-2 rounded text-xs">Add Follow-up</button>
+                    </fieldset>
+                    <fieldset class="border p-4 rounded-lg">
+                        <legend class="font-bold px-2">Records & Attachments</legend>
+                        <p class="text-xs text-gray-500 mb-2">Categories: Vaccination Card, Adoption Agreement, Medical Photos, etc.</p>
+                        <div id="existing-records-list" class="space-y-2 mb-4">
+                            <ul class="space-y-2">${(animal.records || []).map(r => `
+                                <li class="bg-gray-100 p-2 rounded flex justify-between">
+                                    <span>${esc(r.name)} (${r.date})</span>
+                                    <div><a href="${r.url}" target="_blank" class="text-blue-500 mr-2">View</a>
+                                    <button type="button" onclick="window.confirmDeleteRecord('${animalId}','${r.url}','${r.name}')" class="text-red-500">Delete</button></div>
+                                </li>`).join('')}
+                            </ul>
+                        </div>
+                        <div class="bg-gray-50 p-3 rounded-lg mt-4">
+                            <h4 class="font-semibold mb-2">Upload New Record</h4>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+                                <div><label class="block">Record Name</label><input type="text" id="newRecordName" class="w-full p-2 border rounded mt-1"></div>
+                                <div><label class="block">File</label><input type="file" id="newRecordFile" class="w-full p-1 border rounded mt-1 text-xs"></div>
+                            </div>
+                        </div>
+                    </fieldset>` : ''}
+
+                    <div class="flex justify-between items-center">
+                        <div>
+                            ${isEdit ? `<button type="button" onclick="window.confirmDeleteAnimal('${animalId}')" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700">Delete Record</button>` : ''}
+                        </div>
+                        <button type="button" id="saveAnimalBtn" onclick="window.saveAnimal('${animalId || ''}')" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600 flex items-center justify-center">Save Changes</button>
+                    </div>
+                </form>`;
+            
+            const pictureInput = modalBody.querySelector('#pictureFile');
+            const picturePreview = modalBody.querySelector('#picturePreview');
+            if (pictureInput && picturePreview) {
+                pictureInput.addEventListener('change', (e) => {
+                    const file = e.target.files[0];
+                    if (file) {
+                        if (!validateFileSize(file)) {
+                            e.target.value = ''; // Clear the input if file is too large
+                            return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            picturePreview.src = event.target.result;
+                        };
+                        reader.readAsDataURL(file);
+                    }
+                });
+            }
+
+            modal.classList.add('show');
+        }
+        
+        window.addFollowUp = async (animalId) => {
+             const date = document.getElementById('followUpDate').value;
+             const type = document.getElementById('followUpType').value;
+             const outcome = document.getElementById('followUpOutcome').value;
+             const contact = document.getElementById('followUpContact').value;
+             if (!date || !type || !outcome || !contact) { return showAppAlert('Missing Info', 'Please fill all follow-up fields.'); }
+
+             const animalRef = doc(db, "users", userId, "animals", animalId);
+             const animalDoc = await getDoc(animalRef);
+             const animalData = animalDoc.data();
+             const newFollowUp = { date, checkType: type, outcome, contactedBy: contact };
+             const updatedFollowUps = [...(animalData.followUps || []), newFollowUp];
+
+             await updateDoc(animalRef, { followUps: updatedFollowUps });
+             openAddEditAnimalModal(animalId); // Refresh modal
+        };
+        
+        window.saveAnimal = async (animalId) => {
+            const saveBtn = document.getElementById('saveAnimalBtn');
+            if (!saveBtn) return;
+            const originalBtnContent = saveBtn.innerHTML;
+            saveBtn.disabled = true;
+            saveBtn.innerHTML = `<svg class="spinner w-5 h-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> Saving...`;
+
+            try {
+                if (!userId) throw new Error('You must be logged in to save data.');
+                
+                const form = document.getElementById('animalForm');
+                const isEdit = animalId !== null && animalId !== '';
+                const animalData = {};
+                
+                // 1. Gather all form data
+                new FormData(form).forEach((value, key) => {
+                    if (key === 'pictureFile' || key === 'initialVetNoteFile') return;
+                    if (key.includes('[')) {
+                        const keys = key.replace(/\]/g, '').split('[');
+                        let current = animalData;
+                        keys.forEach((k, i) => {
+                            if (i === keys.length - 1) { current[k] = value; } 
+                            else { current[k] = current[k] || {}; current = current[k]; }
+                        });
+                    } else {
+                        animalData[key] = value;
+                    }
+                });
+
+                // Process checkboxes
+                animalData.vaccination = animalData.vaccination || {};
+                animalData.vaccination.rabiesGiven = form.querySelector('[name="vaccination[rabiesGiven]"]').checked;
+                animalData.vaccination.parvoGiven = form.querySelector('[name="vaccination[parvoGiven]"]').checked;
+                animalData.vaccination.dhlGiven = form.querySelector('[name="vaccination[dhlGiven]"]').checked;
+
+                let docId = animalId;
+                
+                // 2. Save or Update the main document data
+                if (isEdit) {
+                    await updateDoc(doc(db, "users", userId, "animals", docId), animalData);
+                } else {
+                    animalData.caseNumber = `CASE-${Date.now()}`;
+                    animalData.activityLog = [{ date: today(), type: "Admission", details: "Animal admitted to the system." }];
+                    const newAnimalRef = await addDoc(collection(db, "users", userId, "animals"), animalData);
+                    docId = newAnimalRef.id; // Get the ID of the new document
+                }
+
+                // 3. Handle the profile picture upload
+                const pictureFile = form.querySelector('[name="pictureFile"]')?.files?.[0];
+                if (pictureFile) {
+                    saveBtn.innerHTML = '...Uploading Picture...';
+                    const base64 = await fileToBase64(pictureFile);
+                    const ext = pictureFile.name.split('.').pop() || 'jpg';
+                    const url = await uploadFile(base64, `animals/${docId}/profile.${ext}`);
+                    if (url) await updateDoc(doc(db, "users", userId, "animals", docId), { picture: url });
+                }
+
+                // 3a. Handle Initial Vet Report file upload
+                const initialVetNoteFile = form.querySelector('[name="initialVetNoteFile"]')?.files?.[0];
+                if (docId && initialVetNoteFile) {
+                    saveBtn.innerHTML = '...Uploading Vet Report...';
+                    if (!validateFileSize(initialVetNoteFile)) throw new Error('Vet report file is too large.');
+                    
+                    const base64 = await fileToBase64(initialVetNoteFile);
+                    const contentType = initialVetNoteFile.type;
+                    const fileUrl = await uploadFile(base64, `animals/${docId}/records/initialVetReport_${Date.now()}_${initialVetNoteFile.name}`, contentType);
+
+                    const animalRef = doc(db, "users", userId, "animals", docId);
+                    const animalDoc = await getDoc(animalRef);
+                    const currentAnimalData = animalDoc.data();
+                    
+                    const newRecord = { name: "Initial Vet Report", date: today(), url: fileUrl };
+                    const otherRecords = (currentAnimalData.records || []).filter(r => r.name !== "Initial Vet Report");
+                    const updatedRecords = [newRecord, ...otherRecords];
+                    
+                    await updateDoc(animalRef, { records: updatedRecords });
+                }
+
+                // 4. Handle the new record upload
+                const recordName = document.getElementById('newRecordName')?.value;
+                const recordFile = document.getElementById('newRecordFile')?.files?.[0];
+                if (docId && recordName && recordFile) {
+                    saveBtn.innerHTML = '...Uploading Record...';
+                    if (!validateFileSize(recordFile, MAX_FILE_SIZE_MB)) throw new Error('Record file is too large.');
+                    
+                    const base64 = await fileToBase64(recordFile);
+                    const semi = base64.indexOf(';');
+                    const contentType = semi > 5 ? base64.slice(5, semi) : undefined;
+                    const fileUrl = await uploadFile(base64, `animals/${docId}/records/${Date.now()}_${recordFile.name}`, contentType);
+
+                    const animalRef = doc(db, "users", userId, "animals", docId);
+                    const animalDoc = await getDoc(animalRef);
+                    const currentAnimalData = animalDoc.data();
+                    
+                    const newRecord = { name: recordName, date: today(), url: fileUrl };
+                    const updatedRecords = [newRecord, ...(currentAnimalData.records || [])];
+                    
+                    await updateDoc(animalRef, { records: updatedRecords });
+                    await addActivityLog(docId, "Record Added", `Uploaded new record: ${recordName}`);
+                }
+                
+                if (isEdit) {
+                    await addActivityLog(docId, "Update", "Animal details updated.");
+                }
+                
+                closeAppModal();
+
+            } catch (error) {
+                console.error("Error saving animal: ", error);
+                showAppAlert('Save Failed', error.message);
+            } finally {
+                saveBtn.disabled = false;
+                saveBtn.innerHTML = originalBtnContent;
+            }
+        };
+
+        window.confirmDeleteRecord = (animalId, recordUrl, recordName) => {
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Confirm Record Deletion</h2>`;
+            modalBody.innerHTML = `<p>Are you sure you want to delete the record "<strong>${esc(recordName)}</strong>"? This is permanent.</p>
+                <div class="flex justify-end gap-4 mt-4">
+                    <button onclick="window.openAddEditAnimalModal('${animalId}')" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
+                    <button onclick="window.deleteAnimalRecord('${animalId}', '${recordUrl}')" class="bg-red-600 text-white px-4 py-2 rounded">Yes, Delete</button>
+                </div>`;
+            modal.classList.add('show');
+        };
+
+        window.deleteAnimalRecord = async (animalId, recordUrl) => {
+            try {
+                if (!userId) throw new Error("Not logged in.");
+                
+                const animalRef = doc(db, "users", userId, "animals", animalId);
+                const animalDoc = await getDoc(animalRef);
+                const animalData = animalDoc.data();
+                
+                if (!animalData || !animalData.records) throw new Error("Animal or records not found.");
+                
+                const recordToDelete = animalData.records.find(r => r.url === recordUrl);
+                const updatedRecords = animalData.records.filter(r => r.url !== recordUrl);
+                
+                await updateDoc(animalRef, { records: updatedRecords });
+                await addActivityLog(animalId, "Record Deleted", `Deleted record: ${recordToDelete ? esc(recordToDelete.name) : 'an unnamed record'}`);
+                
+                // Refresh the edit modal to show the change
+                window.openAddEditAnimalModal(animalId);
+
+            } catch (error) {
+                console.error("Error deleting record:", error);
+                handleFirestoreError(error, "deleting animal record");
+            }
+        };
+
+
+        window.confirmDeleteAnimal = (animalId) => {
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Confirm Deletion</h2>`;
+            modalBody.innerHTML = `<p>Are you sure you want to delete this animal's record? This action will archive the record and it can be found under the 'Deleted' filter. It will not be permanently removed.</p>
+                <div class="flex justify-end gap-4 mt-4">
+                    <button onclick="window.closeAppModal()" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
+                    <button onclick="window.deleteAnimal('${animalId}')" class="bg-red-600 text-white px-4 py-2 rounded">Yes, Delete</button>
+                </div>`;
+            modal.classList.add('show');
+        };
+
+        window.deleteAnimal = async (animalId) => {
+            try {
+                const animalRef = doc(db, "users", userId, "animals", animalId);
+                await updateDoc(animalRef, { status: 'deleted', location: 'Deleted' });
+                await addActivityLog(animalId, "Deleted", "Animal record was deleted/archived.");
+                closeAppModal();
+            } catch (error) {
+                console.error("Error deleting animal record:", error);
+                handleFirestoreError(error, "deleting animal");
+            }
+        };
+
+        // Generic item delete
+        window.confirmDeleteItem = (moduleId, itemId) => {
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Confirm Delete</h2>`;
+            modalBody.innerHTML = `
+                <p>This will permanently delete this ${moduleId.slice(0,-1)} record.</p>
+                <div class="flex justify-end gap-2 mt-4">
+                    <button onclick="window.closeAppModal()" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
+                    <button onclick="window.deleteItem('${moduleId}','${itemId}')" class="bg-red-600 text-white px-4 py-2 rounded">Delete</button>
+                </div>`;
+            modal.classList.add('show');
+        };
+
+        window.deleteItem = async (moduleId, itemId) => {
+            try {
+                await deleteDoc(doc(db, "users", userId, moduleId, itemId));
+                showAppAlert('Deleted', 'Record removed.');
+            } catch (e) {
+                console.error(e);
+                handleFirestoreError(e, `deleting ${moduleId}`);
+            }
+        };
+
+        const modules = {};
+        function createModule(config) {
+            config.data = [];
+            modules[config.id] = config;
+            const container = document.getElementById(config.id);
+            if(!userId) return;
+            const collectionPath = `users/${userId}/${config.id}`;
+            
+            config.display = () => {
+                if(!container) return;
+                 let extraButtons = '';
+                if (config.id === 'vehicles') {
+                    extraButtons = `<button onclick="window.openAddVehicleActivityModal()" class="bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg">Add Activity</button>`;
+                }
+                container.innerHTML = `
+                    <div class="flex justify-between items-center mb-4 flex-wrap gap-2">
+                        <h2 class="text-2xl font-bold text-gray-800">${esc(config.title)}</h2>
+                        <div class="flex gap-2">
+                            ${extraButtons}
+                            <button onclick="window.openAddEditModal('${config.id}')" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Add ${esc(config.itemName)}</button>
+                        </div>
+                    </div>
+                    <div class="overflow-x-auto">${config.render(config.data)}</div>
+                `;
+            };
+
+            const unsubscribe = onSnapshot(collection(db, collectionPath), (snapshot) => {
+                const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                
+                if (config.id === 'stock') { stock = data; window.stock = data; updateNavCounts(); }
+                else if (config.id === 'hr') { workers = data; window.workers = data; updateNavCounts(); }
+                else if (config.id === 'vehicles') { vehicles = data; window.vehicles = data; updateNavCounts(); }
+                else if (config.id === 'donations') { donations = data; window.donations = data; }
+                else if (config.id === 'costs') { monthlyCosts = data; window.monthlyCosts = data; }
+                else if (config.id === 'programs') { monthlyPrograms = data; window.monthlyPrograms = data; }
+                else if (config.id === 'outbreaks') { outbreaks = data; window.outbreaks = data; renderOutbreakTicker(); }
+                
+                config.data = data;
+                if (document.getElementById(config.id)?.classList.contains('active')) {
+                   config.display();
+                }
+            }, (error) => handleFirestoreError(error, config.id));
+            unsubscribeListeners.push(unsubscribe);
+        }
+
+        window.openAddEditModal = (moduleId, itemId = null) => {
+            if (moduleId === 'animals') return window.openAddEditAnimalModal(itemId);
+            const config = modules[moduleId];
+            if (!config) return;
+            const item = itemId ? config.data.find(i => i.id === itemId) : {};
+            const isEdit = itemId !== null;
+            
+            let actionPanelHtml = '';
+            if (moduleId === 'stock' && isEdit) {
+                 actionPanelHtml = `
+                    <div class="md:col-span-2 border-t pt-4 mt-4">
+                        <h3 class="text-lg font-semibold mb-2">Perform Action</h3>
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div>
+                                <label class="block">Action Type</label>
+                                <select id="stockActionType" class="w-full p-2 border rounded mt-1">
+                                    <option value="consume">Consume</option>
+                                    <option value="dispose">Dispose</option>
+                                    <option value="donate">Donate</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block">Quantity</label>
+                                <input type="number" id="stockActionQuantity" class="w-full p-2 border rounded mt-1" min="1">
+                            </div>
+                            <div>
+                                <label class="block">Reason/Note</label>
+                                <input type="text" id="stockActionReason" class="w-full p-2 border rounded mt-1">
+                            </div>
+                        </div>
+                         <div class="flex justify-between mt-4">
+                            <button type="button" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700" onclick="window.confirmDeleteItem('stock','${itemId}')">Delete Item</button>
+                            <button type="button" id="performStockActionBtn" class="bg-purple-500 text-white px-4 py-2 rounded hover:bg-purple-600">Perform Action</button>
+                        </div>
+                    </div>
+                `;
+            }
+
+            const deleteInline = isEdit && moduleId !== 'stock' ? `<button type="button" class="bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700" onclick="window.confirmDeleteItem('${moduleId}','${itemId}')">Delete</button>` : '';
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">${isEdit ? 'Edit / Action' : 'Add'} ${esc(config.itemName)}</h2>`;
+            modalBody.innerHTML = `<form id="${config.id}Form" class="space-y-4 text-sm">${config.formFields(item)}
+                <div class="md:col-span-2 flex justify-between pt-4">
+                    <div>${deleteInline}</div>
+                    <button type="button" onclick="window.saveItem('${config.id}', '${itemId || ''}')" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600">Save Details</button>
+                </div>
+                 ${actionPanelHtml}
+            </form>`;
+            
+            if (moduleId === 'stock' && isEdit) {
+                const qtyEl = document.getElementById('stockActionQuantity');
+                if (qtyEl) qtyEl.max = String(item.quantity || 0);
+                const btn = document.getElementById('performStockActionBtn');
+                btn?.addEventListener('click', () => window.handleStockActionFromEdit(itemId));
+            } else if (moduleId === 'programs') {
+                 const form = document.getElementById('programsForm');
+                 const typeSelector = form.querySelector('select[name="programType"]');
+                 const sterilizationDiv = form.querySelector('#sterilization-fields');
+                 const awarenessDiv = form.querySelector('#awareness-fields');
+                 
+                 if (typeSelector && sterilizationDiv && awarenessDiv) {
+                    const toggleProgramFields = () => {
+                        if (typeSelector.value === 'Sterilization/Vaccination') {
+                            sterilizationDiv.style.display = 'grid';
+                            awarenessDiv.style.display = 'none';
+                        } else {
+                            sterilizationDiv.style.display = 'none';
+                            awarenessDiv.style.display = 'grid';
+                        }
+                    };
+                    typeSelector.addEventListener('change', toggleProgramFields);
+                    toggleProgramFields();
+
+                    // Auto-calculation logic
+                    const inputs = sterilizationDiv.querySelectorAll('input[type="number"]');
+                    const totalSterilizationsEl = document.getElementById('totalSterilizations');
+                    const totalCostEl = document.getElementById('totalCost');
+                    const costPerSterilizationEl = document.getElementById('costPerSterilization');
+
+                    if(totalSterilizationsEl && totalCostEl && costPerSterilizationEl){
+                        const calculateTotals = () => {
+                            const dogsPets = Number(form.querySelector('[name="dogsPets"]').value) || 0;
+                            const catsPets = Number(form.querySelector('[name="catsPets"]').value) || 0;
+                            const dogsStray = Number(form.querySelector('[name="dogsStray"]').value) || 0;
+                            const catsStray = Number(form.querySelector('[name="catsStray"]').value) || 0;
+                            const totalSterilizations = dogsPets + catsPets + dogsStray + catsStray;
+                            totalSterilizationsEl.value = totalSterilizations;
+
+                            const vetCost = Number(form.querySelector('[name="vetCost"]').value) || 0;
+                            const catcherCost = Number(form.querySelector('[name="catcherCost"]').value) || 0;
+                            const logisticsCost = Number(form.querySelector('[name="logisticsCost"]').value) || 0;
+                            const totalCost = vetCost + catcherCost + logisticsCost;
+                            totalCostEl.value = totalCost.toFixed(2);
+                            
+                            costPerSterilizationEl.value = totalSterilizations > 0 ? (totalCost / totalSterilizations).toFixed(2) : '0.00';
+                        };
+                        inputs.forEach(input => input.addEventListener('input', calculateTotals));
+                        calculateTotals();
+                    }
+                 }
+            }
+            modal.classList.add('show');
+        };
+
+        window.saveItem = async (moduleId, itemId) => {
+             if (!userId) return showAppAlert('Error', 'You must be logged in to save data.');
+            const config = modules[moduleId];
+            if (!config) return;
+            const form = document.getElementById(`${config.id}Form`);
+            const formData = {};
+            new FormData(form).forEach((value, key) => formData[key] = value);
+
+            // Ensure numeric fields are numbers and non-negative
+            const numericFields = ['quantity', 'cost', 'amount', 'mileage', 'totalFuelCost', 'leaveDays', 'yearOfManufacture'];
+            numericFields.forEach(field => {
+                if(field in formData) {
+                    const n = Number(formData[field]);
+                    formData[field] = Number.isFinite(n) && n >= 0 ? n : 0;
+                }
+            });
+            
+            const collectionPath = `users/${userId}/${moduleId}`;
+
+            try {
+                if (itemId) {
+                    await updateDoc(doc(db, collectionPath, itemId), formData);
+                } else {
+                    if(moduleId === 'vehicles') {
+                        formData.activityLog = [];
+                    }
+                    await addDoc(collection(db, collectionPath), formData);
+                }
+                closeAppModal();
+            } catch (e) {
+                console.error("Error saving document: ", e);
+                handleFirestoreError(e, `saving ${moduleId}`);
+            }
+        };
+
+        function displayReportingTab() {
+            const container = document.getElementById('reporting');
+            if(!container) return;
+            const totalDonations = donations.reduce((sum, d) => sum + (parseFloat(d.amount) || 0), 0);
+            const totalCosts = monthlyCosts.reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
+            const profitLoss = totalDonations - totalCosts;
+
+            container.innerHTML = `
+                <div class="space-y-6">
+                    <div class="bg-white rounded-lg shadow-md p-6"><h3 class="text-xl font-bold mb-4">Financial Overview</h3>
+                        <div class="space-y-2">
+                            <div class="flex justify-between items-center bg-green-100 text-green-800 p-3 rounded-lg"><span class="font-semibold">Total Donations</span><span class="text-lg font-bold">Rs. ${totalDonations.toFixed(2)}</span></div>
+                            <div class="flex justify-between items-center bg-red-100 text-red-800 p-3 rounded-lg"><span class="font-semibold">Total Costs</span><span class="text-lg font-bold">Rs. ${totalCosts.toFixed(2)}</span></div>
+                            <div class="flex justify-between items-center ${profitLoss >= 0 ? 'bg-green-200 text-green-900' : 'bg-red-200 text-red-900'} p-3 rounded-lg font-bold text-xl"><span>Net Financial Status</span><span>Rs. ${profitLoss.toFixed(2)}</span></div>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-lg shadow-md p-6"><h3 class="text-xl font-bold mb-4">Custom Report Generation</h3>
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                            <div><label class="block text-sm font-medium text-gray-700">Report Type</label><select id="report-data-select" class="mt-1 block w-full py-2 px-3 border border-gray-300 bg-white rounded-md shadow-sm"></select></div>
+                            <div><label class="block text-sm font-medium text-gray-700">Start Date</label><input type="date" id="report-start-date" class="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm"></div>
+                            <div><label class="block text-sm font-medium text-gray-700">End Date</label><input type="date" id="report-end-date" class="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm"></div>
+                            <div class="flex gap-2">
+                                <button onclick="window.generateReport('pdf')" class="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg">PDF</button>
+                                <button onclick="window.generateReport('xlsx')" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg">XLSX</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>`;
+            const dataSelect = document.getElementById('report-data-select');
+            dataSelect.innerHTML = '';
+            ['Animal Master List', 'Rehomed Animals', 'Donations', 'Costs', 'Stock Consumed', 'Stock Disposed', 'Vehicle Fuel & Mileage', 'Performance Summary'].forEach(name => dataSelect.innerHTML += `<option value="${name}">${name}</option>`);
+        }
+        
+        window.generateReport = (format) => {
+            const reportType = document.getElementById('report-data-select').value;
+            const startDate = document.getElementById('report-start-date').value;
+            const endDate = document.getElementById('report-end-date').value || today();
+
+            if (!startDate) {
+                return showAppAlert('Invalid Date', 'Please select a Start Date for the report.');
+            }
+
+            let data, headers, rows, title;
+            title = `${reportType} Report (${startDate} to ${endDate})`;
+
+            const toKey = (d) => (d||'').slice(0,10);
+            const dateFilter = (item) => (!startDate || toKey(item.date) >= startDate) && (!endDate || toKey(item.date) <= endDate);
+
+            switch (reportType) {
+                case 'Animal Master List':
+                    data = animals.filter(a => a.status !== 'deleted');
+                    headers = [['Name', 'Appointment No', 'Microchip No', 'Serial No', 'Type', 'Species', 'Sex', 'Age', 'Status', 'Sanctuary Admission', 'Hospital Admission']];
+                    rows = data.map(a => [a.name, a.code, a.microchipNo || '', a.serialNo || '', a.type, a.species, a.sex, a.age, a.location, a.admissionContext?.sanctuaryAdmissionDate || a.arrivalDate || a.admissionContext?.admissionDate || '', a.admissionContext?.hospitalAdmissionDate || '']);
+                    break;
+                case 'Rehomed Animals':
+                    data = animals.filter(a => a.status !== 'deleted' && a.dischargePlan && (a.dischargePlan.destination === 'Rehomed' || a.dischargePlan.destination === 'Client') && (!startDate || toKey(a.dischargePlan.dischargeDate) >= startDate) && (!endDate || toKey(a.dischargePlan.dischargeDate) <= endDate));
+                    headers = [['Discharge Date', 'Name', 'Appointment No', 'Destination', 'Owner Name', 'Owner Contact', 'Owner Address', 'Owner ID']];
+                    rows = data.map(a => [a.dischargePlan?.dischargeDate || '', a.name, a.code, a.dischargePlan?.destination || '', a.dischargePlan?.ownerName || '', a.dischargePlan?.contactNumber || '', a.dischargePlan?.address || '', a.dischargePlan?.idNumber || '']);
+                    break;
+                case 'Donations':
+                    data = donations.filter(dateFilter);
+                    headers = [['Date', 'Donor', 'Type', 'Amount (LKR)', 'Details']];
+                    rows = data.map(d => [d.date, d.donor, d.type, d.amount, d.details]);
+                    break;
+                case 'Costs':
+                    data = monthlyCosts.filter(dateFilter);
+                    headers = [['Date', 'Category', 'Item', 'Amount (LKR)']];
+                    rows = data.map(c => [c.date, c.category, c.item, c.amount]);
+                    break;
+                case 'Stock Consumed':
+                    data = stockHistory.filter(h => h.type === 'Consumed' && dateFilter(h));
+                    headers = [['Date', 'Item Name', 'Quantity', 'Reason']];
+                    rows = data.map(h => [h.date, h.name, h.quantity, h.reason]);
+                    break;
+                case 'Stock Disposed':
+                    data = stockHistory.filter(h => h.type === 'Disposed' && dateFilter(h));
+                    headers = [['Date', 'Item Name', 'Quantity', 'Reason']];
+                    rows = data.map(h => [h.date, h.name, h.quantity, h.reason]);
+                    break;
+                case 'Vehicle Fuel & Mileage':
+                    data = vehicles.filter(v => v.type === 'Vehicle'); // This report doesn't use date filter
+                    headers = [['Name', 'Model', 'Mileage (km)', 'Total Fuel Cost (LKR)']];
+                    rows = data.map(v => [v.name, v.model, v.mileage, v.totalFuelCost]);
+                    break;
+                case 'Performance Summary':
+                    headers = [['Metric', 'Value']];
+                    let deathCount = 0;
+                    let rehomedCount = 0;
+                    let hospitalizedCount = 0;
+                    let intakeCount = 0;
+
+                    animals.forEach(animal => {
+                        if (animal.status !== 'deleted') {
+                            const isDeceased = animal.deceased && animal.deceased.date && dateFilter({ date: animal.deceased.date });
+                            if (isDeceased) deathCount++;
+
+                            const isRehomed = animal.dischargePlan && (animal.dischargePlan.destination === 'Rehomed' || animal.dischargePlan.destination === 'Client') && animal.dischargePlan.dischargeDate && dateFilter({ date: animal.dischargePlan.dischargeDate });
+                            if (isRehomed) rehomedCount++;
+
+                            if (animal.hospitalizationHistory && Array.isArray(animal.hospitalizationHistory)) {
+                                animal.hospitalizationHistory.forEach(h => {
+                                    if (h.admissionDate && dateFilter({ date: h.admissionDate })) {
+                                        hospitalizedCount++;
+                                    }
+                                });
+                            } else if (animal.hospitalization && animal.hospitalization.admissionDate && dateFilter({ date: animal.hospitalization.admissionDate })) {
+                                hospitalizedCount++;
+                            }
+
+                            const admissionDate = animal.admissionContext?.sanctuaryAdmissionDate || animal.arrivalDate || animal.admissionContext?.admissionDate;
+                            if (admissionDate && dateFilter({ date: admissionDate })) {
+                                intakeCount++;
+                            }
+                        }
+                    });
+
+                    const filteredDonations = donations.filter(dateFilter);
+                    const totalDonationsSummary = filteredDonations.reduce((sum, d) => sum + (parseFloat(d.amount) || 0), 0);
+
+                    const filteredCosts = monthlyCosts.filter(dateFilter);
+                    const totalCostsSummary = filteredCosts.reduce((sum, c) => sum + (parseFloat(c.amount) || 0), 0);
+
+                    rows = [
+                        ['Intake Count', intakeCount],
+                        ['Death Count', deathCount],
+                        ['Rehomed Count', rehomedCount],
+                        ['Hospitalized / OPD Count', hospitalizedCount],
+                        ['Total Donations (LKR)', totalDonationsSummary.toFixed(2)],
+                        ['Total Costs (LKR)', totalCostsSummary.toFixed(2)],
+                        ['Net Financial Status (LKR)', (totalDonationsSummary - totalCostsSummary).toFixed(2)]
+                    ];
+                    break;
+                default:
+                    return showAppAlert('Not Implemented', 'This report type is not yet available.');
+            }
+
+            if (!rows || rows.length === 0) {
+                return showAppAlert('No Data', 'No data found for the selected criteria.');
+            }
+
+            if (format === 'pdf') {
+                const doc = new jsPDF({ orientation: 'landscape' });
+                doc.setFontSize(18);
+                doc.text(title, 20, 30);
+                doc.autoTable({
+                    startY: 40,
+                    head: headers,
+                    body: rows,
+                    theme: 'grid',
+                    styles: { fontSize: 8 }
+                });
+                doc.save(`${reportType.replace(/\s/g, '_')}_Report.pdf`);
+            } else if (format === 'xlsx') {
+                const ws = utils.aoa_to_sheet([headers[0], ...rows]);
+                const wb = utils.book_new();
+                utils.book_append_sheet(wb, ws, reportType);
+                writeFileXLSX(wb, `${reportType.replace(/\s/g, '_')}_Report.xlsx`);
+            }
+        };
+
+        function displayDataTab() {
+            const logoUrl = window.appSettings?.logoUrl || 'https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg';
+            document.getElementById('data').innerHTML = `
+                <div class="space-y-6">
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h3 class="text-xl font-bold mb-4">App Customization</h3>
+                        <div class="flex items-center gap-6">
+                            <img id="logoPreview" src="${logoUrl}" alt="App Logo" class="h-24 w-auto border p-1 rounded">
+                            <div>
+                                <label for="logoFile" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg cursor-pointer">Upload New Logo</label>
+                                <input type="file" id="logoFile" accept="image/*" onchange="window.uploadLogo(event)" class="hidden">
+                                <p class="text-xs text-gray-500 mt-2">Recommended: transparent PNG, approx 200px wide.</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-lg shadow-md p-6">
+                        <h3 class="text-xl font-bold mb-4">Backup & Data Management</h3>
+                        <div class="flex flex-wrap gap-4">
+                            <button onclick="window.exportData()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Export All Data (.xlsx)</button>
+                            <label for="importFile" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg cursor-pointer">Import Data (.xlsx)</label>
+                            <input type="file" id="importFile" accept=".xlsx" onchange="window.importData(event)" class="hidden">
+                        </div>
+                    </div>
+                </div>`;
+        }
+        
+        window.uploadLogo = async (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+            if (!validateFileSize(file, 2)) { return; }
+            
+            loadingOverlay.style.display = 'flex';
+            try {
+                const base64 = await fileToBase64(file);
+                const ext = file.name.split('.').pop() || 'png';
+                const url = await uploadFile(base64, `app/logo.${ext}`);
+
+                if (url) {
+                    const settingsRef = doc(db, "users", userId, "settings", "app");
+                    await setDoc(settingsRef, { logoUrl: url }, { merge: true });
+                    showAppAlert('Success', 'Logo updated successfully. It will be visible on next refresh.');
+                    document.getElementById('logoPreview').src = url;
+                }
+            } catch (e) {
+                console.error('Logo upload failed:', e);
+                handleFirestoreError(e, 'uploading logo');
+            } finally {
+                loadingOverlay.style.display = 'none';
+            }
+        };
+
+        window.exportData = async () => {
+             const workbook = utils.book_new();
+             const collectionsDataMap = {
+                 'animals': animals, 'stock': stock, 'hr': workers, 'vehicles': vehicles, 
+                 'donations': donations, 'costs': monthlyCosts, 'programs': monthlyPrograms, 
+                 'outbreaks': outbreaks, 'stockHistory': stockHistory
+             };
+
+             for (const [name, dataArray] of Object.entries(collectionsDataMap)) {
+                 if (Array.isArray(dataArray) && dataArray.length > 0) {
+                     const flattened = dataArray.map(d => {
+                         const out = {};
+                         Object.keys(d).forEach(k => {
+                             const v = d[k];
+                             out[k] = (typeof v === 'object' && v !== null) ? JSON.stringify(v) : v;
+                         });
+                         return out;
+                     });
+                     const ws = utils.json_to_sheet(flattened);
+                     utils.book_append_sheet(workbook, ws, name);
+                 }
+             }
+             writeFileXLSX(workbook, `BawBaw_Data_Backup_${today()}.xlsx`);
+         };
+ 
+         window.importData = async (event) => {
+             const file = event.target.files[0]; if (!file) return;
+             const reader = new FileReader();
+             reader.onload = async (e) => {
+                 const workbook = read(new Uint8Array(e.target.result), { type: 'array' });
+                 const batch = writeBatch(db);
+                 for (const sheetName of workbook.SheetNames) {
+                     const collectionPath = `users/${userId}/${sheetName}`;
+                     const jsonData = utils.sheet_to_json(workbook.Sheets[sheetName]);
+                     for (const item of jsonData) {
+                         const sanitized = {};
+                         for (const key in item) {
+                             try { sanitized[key] = JSON.parse(item[key]); } catch { sanitized[key] = item[key]; }
+                         }
+                         const id = sanitized.id || undefined;
+                         const docRef = id ? doc(collection(db, collectionPath), id)
+                                           : doc(collection(db, collectionPath));
+                         batch.set(docRef, sanitized, { merge: true });
+                     }
+                 }
+                 await batch.commit();
+                 showAppAlert("Success", "Data import complete!");
+             };
+             reader.readAsArrayBuffer(file);
+         };
+         
+        function updateNavCounts() {
+            const animalCount = animals.filter(a => a.status !== 'deleted').length;
+            document.getElementById('animal-count').textContent = animalCount;
+            document.getElementById('stock-count').textContent = stock.length;
+            document.getElementById('hr-count').textContent = workers.length;
+            const vehicleCount = vehicles.filter(v => v.type === 'Vehicle').length;
+            const machineCount = vehicles.filter(v => v.type === 'Machine').length;
+            document.getElementById('vehicle-count').textContent = `${vehicleCount}V / ${machineCount}M`;
+        }
+
+        function renderOutbreakTicker() {
+            const container = document.getElementById('outbreak-ticker-container');
+            if (!container) return;
+            
+            const activeOutbreaks = outbreaks.filter(o => o.status === 'Active');
+            const containedOutbreaks = outbreaks.filter(o => o.status === 'Contained');
+
+            if (activeOutbreaks.length > 0) {
+                const messages = activeOutbreaks.map(o => `ACTIVE OUTBREAK: ${esc(o.disease)} reported on ${esc(o.date)}.`).join(' --- ');
+                container.innerHTML = `<div class="news-ticker" style="background-color: #b91c1c;"><p>${messages}</p></div>`; // Red
+            } else if (containedOutbreaks.length > 0) {
+                 const messages = containedOutbreaks.map(o => `CONTAINED OUTBREAK: ${esc(o.disease)} reported on ${esc(o.date)}.`).join(' --- ');
+                container.innerHTML = `<div class="news-ticker" style="background-color: #d97706;"><p>${messages}</p></div>`; // Orange
+            } else {
+                container.innerHTML = `<div class="news-ticker" style="background-color: #166534;"><p>No active outbreaks reported at this time.</p></div>`; // Green
+            }
+        }
+
+
+        function updateAppLogo() {
+            const logoUrl = window.appSettings?.logoUrl;
+            if (logoUrl) {
+                document.querySelectorAll('img[alt="Baw Baw Logo"], img[alt="Baw Baw Animal Welfare Logo"]').forEach(img => {
+                    img.src = logoUrl;
+                });
+                localStorage.setItem('appLogoUrl', logoUrl);
+            }
+        }
+
+        function initDashboard() {
+            if (!userId) return; 
+            unsubscribeListeners.forEach(unsub => unsub()); unsubscribeListeners = [];
+            
+            setupAnimalDashboard();
+
+            const settingsRef = doc(db, "users", userId, "settings", "app");
+            const settingsUnsubscribe = onSnapshot(settingsRef, (doc) => {
+                if (doc.exists()) {
+                    window.appSettings = doc.data();
+                    updateAppLogo();
+                }
+            }, (error) => console.warn("Could not load app settings:", error));
+            unsubscribeListeners.push(settingsUnsubscribe);
+
+            const moduleConfigs = [
+                 { id: 'stock', title: 'Stock Management', itemName: 'Item', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Item', 'Supplier', 'Expiry', 'Quantity', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(item => `<tr class="border-b"><td class="py-2 px-3"><button class="text-blue-600 hover:underline" onclick="window.openStockHistoryModal('${item.id}')">${esc(item.name)}</button></td><td class="py-2 px-3">${esc(item.supplier)}</td><td class="py-2 px-3">${esc(item.expiry)}</td><td class="py-2 px-3 ${(Number(item.quantity)||0) < LOW_STOCK_THRESHOLD ? 'low-stock' : ''}">${esc(item.quantity)} ${esc(item.unit)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('stock', '${item.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit / Action</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div><label class="block">Item Name</label><input name="name" class="w-full p-2 border rounded" value="${item.name || ''}"></div>`, `<div><label class="block">Supplier</label><input name="supplier" class="w-full p-2 border rounded" value="${item.supplier || ''}"></div>`, `<div><label class="block">Batch</label><input name="batch" class="w-full p-2 border rounded" value="${item.batch || ''}"></div>`, `<div><label class="block">Expiry</label><input name="expiry" type="date" class="w-full p-2 border rounded" value="${item.expiry || ''}"></div>`, `<div><label class="block">Cost</label><input name="cost" type="number" class="w-full p-2 border rounded" value="${item.cost || ''}"></div>`, `<div><label class="block">Quantity</label><input name="quantity" type="number" class="w-full p-2 border rounded" value="${item.quantity || ''}"></div>`, `<div><label class="block">Unit</label><input name="unit" class="w-full p-2 border rounded" value="${item.unit || ''}"></div>`].join('') },
+                 { id: 'hr', title: 'Worker Details', itemName: 'Worker', render: (data) => `<table class="min-w-full bg-white"><thead class="bg-gray-200"><tr>${['Name', 'Role', 'Status', 'Contact', 'Actions'].map(h => `<th class="py-2 px-4 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(w => `<tr class="border-b"><td class="py-2 px-4">${esc(w.name)}</td><td class="py-2 px-4">${esc(w.role)}</td><td class="py-2 px-4"><span class="px-2 py-1 text-xs rounded-full ${getStatusColor(w.status)}">${esc(w.status)}</span></td><td class="py-2 px-4">${esc(w.contact)}</td><td class="py-2 px-4"><button onclick="window.openAddEditModal('hr', '${w.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded text-xs hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4"><div><label class="font-semibold">Name</label><input name="name" class="w-full p-2 border rounded mt-1" value="${item.name || ''}"></div>`, `<div><label class="font-semibold">Role</label><input name="role" class="w-full p-2 border rounded mt-1" value="${item.role || ''}"></div>`, `<div><label class="font-semibold">Contact No.</label><input name="contact" class="w-full p-2 border rounded mt-1" value="${item.contact || ''}"></div>`, `<div><label class="font-semibold">Emergency Contact</label><input name="emergencyContact" class="w-full p-2 border rounded mt-1" value="${item.emergencyContact || ''}"></div>`, `<div class="md:col-span-2"><label class="font-semibold">Address</label><input name="address" class="w-full p-2 border rounded mt-1" value="${item.address || ''}"></div>`, `<div><label class="font-semibold">ID Number</label><input name="idNumber" class="w-full p-2 border rounded mt-1" value="${item.idNumber || ''}"></div>`, `<div><label class="font-semibold">Date Joined</label><input name="joinDate" type="date" class="w-full p-2 border rounded mt-1" value="${item.joinDate || today()}"></div>`, `<div><label class="font-semibold">Leave Days</label><input name="leaveDays" type="number" class="w-full p-2 border rounded mt-1" value="${item.leaveDays || 0}"></div>`, `<div><label class="font-semibold">Status</label><select name="status" class="w-full p-2 border rounded mt-1"><option ${item.status === 'Active' ? 'selected' : ''}>Active</option><option ${item.status === 'On Leave' ? 'selected' : ''}>On Leave</option></select></div></div>`].join('') },
+                 { id: 'vehicles', title: 'Vehicle & Machine Details', itemName: 'Asset', render: (data) => `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${(data||[]).map(v => `<div class="bg-white rounded-lg shadow-md p-4 flex flex-col justify-between"><div><div class="flex justify-between items-start"><h3 class="text-xl font-bold text-gray-800">${esc(v.name)} <span class="text-sm font-normal text-gray-500">(${esc(v.registrationNumber)})</span></h3><button onclick="window.openAddEditModal('vehicles', '${v.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded text-xs hover:bg-yellow-600">Edit</button></div><div class="text-sm space-y-2 mt-2"><p><strong>Status:</strong> <span class="px-2 py-1 text-xs rounded-full ${getStatusColor(v.status)}">${esc(v.status)}</span></p><p><strong>Mileage:</strong> ${esc(v.mileage || 0)} km</p><p><strong>Fuel Cost:</strong> Rs. ${esc(v.totalFuelCost || 0)}</p><div class="border-t pt-2 mt-2 space-y-1"><p class="flex justify-between items-center"><span class="font-semibold">License:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.revenueLicenseNextDate)}">${v.revenueLicenseNextDate || 'N/A'}</span></p><p class="flex justify-between items-center"><span class="font-semibold">Eco Test:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.ecoTestNextDate)}">${v.ecoTestNextDate || 'N/A'}</span></p><p class="flex justify-between items-center"><span class="font-semibold">Insurance:</span> <span class="text-xs font-mono p-1 rounded ${getDateStatus(v.insuranceNextDate)}">${v.insuranceNextDate || 'N/A'}</span></p></div></div></div><div class="mt-4"><button onclick="window.openVehicleLogModal('${v.id}')" class="w-full bg-gray-200 text-gray-700 px-3 py-1 rounded text-sm hover:bg-gray-300">View Activity Log</button></div></div>`).join('')}</div>`, formFields: (item) => `
+                    <fieldset class="md:col-span-2 border p-4 rounded-lg"><legend class="font-bold px-2">Vehicle Information</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div><label class="font-semibold">Name</label><input name="name" class="w-full p-2 border rounded mt-1" value="${item.name || ''}"></div>
+                        <div><label class="font-semibold">Model</label><input name="model" class="w-full p-2 border rounded mt-1" value="${item.model || ''}"></div>
+                        <div><label class="font-semibold">Registration Number</label><input name="registrationNumber" class="w-full p-2 border rounded mt-1" value="${item.registrationNumber || ''}"></div>
+                        <div><label class="font-semibold">Year of Manufacture</label><input name="yearOfManufacture" type="number" class="w-full p-2 border rounded mt-1" value="${item.yearOfManufacture || ''}"></div>
+                        <div><label class="font-semibold">Fuel Type</label><select name="fuelType" class="w-full p-2 border rounded mt-1"><option ${item.fuelType === 'Petrol' ? 'selected' : ''}>Petrol</option><option ${item.fuelType === 'Diesel' ? 'selected' : ''}>Diesel</option><option ${item.fuelType === 'Electric' ? 'selected' : ''}>Electric</option></select></div>
+                        <div><label class="font-semibold">Type</label><select name="type" class="w-full p-2 border rounded mt-1"><option ${item.type === 'Vehicle' ? 'selected' : ''}>Vehicle</option><option ${item.type === 'Machine' ? 'selected' : ''}>Machine</option></select></div>
+                        <div><label class="font-semibold">Tyre Size (Front)</label><input name="tyreSizeFront" class="w-full p-2 border rounded mt-1" value="${item.tyreSizeFront || ''}"></div>
+                        <div><label class="font-semibold">Tyre Size (Rear)</label><input name="tyreSizeRear" class="w-full p-2 border rounded mt-1" value="${item.tyreSizeRear || ''}"></div>
+                         <div><label class="font-semibold">Status</label><select name="status" class="w-full p-2 border rounded mt-1"><option ${item.status === 'Operational' ? 'selected' : ''}>Operational</option><option ${item.status === 'Needs Repair' ? 'selected' : ''}>Needs Repair</option></select></div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="md:col-span-2 border p-4 rounded-lg"><legend class="font-bold px-2">Renewal Documents</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div><label class="font-semibold">Revenue License Next Date</label><input name="revenueLicenseNextDate" type="date" class="w-full p-2 border rounded mt-1" value="${item.revenueLicenseNextDate || ''}"></div>
+                            <div><label class="font-semibold">Eco Test Next Date</label><input name="ecoTestNextDate" type="date" class="w-full p-2 border rounded mt-1" value="${item.ecoTestNextDate || ''}"></div>
+                            <div><label class="font-semibold">Insurance Provider</label><input name="insuranceProvider" class="w-full p-2 border rounded mt-1" value="${item.insuranceProvider || ''}"></div>
+                            <div><label class="font-semibold">Insurance Next Date</label><input name="insuranceNextDate" type="date" class="w-full p-2 border rounded mt-1" value="${item.insuranceNextDate || ''}"></div>
+                        </div>
+                    </fieldset>
+                 `},
+                 { id: 'donations', title: 'Donations', itemName: 'Donation', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date', 'Donor', 'Type', 'Amount (LKR)', 'Details', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(d => `<tr><td class="py-2 px-3">${esc(d.date)}</td><td class="py-2 px-3">${esc(d.donor)}</td><td class="py-2 px-3">${esc(d.type)}</td><td class="py-2 px-3">${esc(d.amount)}</td><td class="py-2 px-3">${esc(d.details)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('donations', '${d.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div>`, `<div><label>Donor</label><input name="donor" class="w-full p-2 border" value="${item.donor || ''}"></div>`, `<div><label>Type</label><select name="type" class="w-full p-2 border"><option ${item.type === 'Monetary' ? 'selected' : ''}>Monetary</option><option ${item.type === 'In-Kind' ? 'selected' : ''}>In-Kind</option></select></div>`, `<div><label>Amount/Value</label><input name="amount" type="number" class="w-full p-2 border" value="${item.amount || ''}"></div>`, `<div class="md:col-span-2"><label>Details</label><input name="details" class="w-full p-2 border" value="${item.details || ''}"></div></div>`].join('') },
+                 { id: 'costs', title: 'Monthly Costs', itemName: 'Cost', 
+                   render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date Range', 'Category', 'Item', 'Amount (LKR)', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(c => `<tr><td class="py-2 px-3">${esc(c.date)}${c.dateEnd ? ` to ${esc(c.dateEnd)}` : ''}</td><td class="py-2 px-3">${esc(c.category)}</td><td class="py-2 px-3">${esc(c.item)}</td><td class="py-2 px-3">${esc(c.amount)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('costs', '${c.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, 
+                   formFields: (item) => `<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date From</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div><div><label>Date To (optional)</label><input name="dateEnd" type="date" class="w-full p-2 border" value="${item.dateEnd || ''}"></div><div><label>Category</label><select name="category" class="w-full p-2 border">${['Vet bills', 'Construction', 'Staff expenses (food, phone cards etc.)', 'Vehicle Maintenance', 'Transport', 'Staff Salary (sanctuary)', 'Utilities (Electricity/Water/Internet)', 'Food', 'Medicine', 'Building Maintenance', 'Goods', 'Equipments', 'volunteer expenses', 'Other'].map(cat => `<option ${item.category === cat ? 'selected' : ''}>${cat}</option>`).join('')}</select></div><div><label>Item/Description</label><input name="item" class="w-full p-2 border" value="${item.item || ''}"></div><div class="md:col-span-2"><label>Amount</label><input name="amount" type="number" class="w-full p-2 border" value="${item.amount || ''}"></div></div>`
+                 },
+                 {
+                    id: 'programs', title: 'Monthly Programs', itemName: 'Program',
+                    render: (data) => {
+                        const sterilizationPrograms = data.filter(p => p.programType === 'Sterilization/Vaccination').map(p => `
+                            <div class="bg-gray-50 p-4 rounded-lg">
+                                <h4 class="font-bold">${esc(p.areaName)} - ${esc(p.date)}</h4>
+                                <p>Total Sterilizations: ${p.totalSterilizations || 0} | Total Cost: Rs. ${p.totalCost || '0.00'}</p>
+                                <button onclick="window.openAddEditModal('programs', '${p.id}')" class="text-blue-500 text-sm">View/Edit</button>
+                            </div>`).join('');
+                        const awarenessPrograms = data.filter(p => p.programType === 'Education/Awareness').map(p => `
+                             <div class="bg-gray-50 p-4 rounded-lg">
+                                <h4 class="font-bold">${esc(p.location)} - ${esc(p.awarenessDate)}</h4>
+                                <p>Participants: ${p.participants || 0} | Type: ${p.audienceType || 'N/A'}</p>
+                                <button onclick="window.openAddEditModal('programs', '${p.id}')" class="text-blue-500 text-sm">View/Edit</button>
+                            </div>`).join('');
+
+                        return `<div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    <div><h3 class="text-xl font-semibold mb-2">Sterilization/Vaccination</h3><div class="space-y-4">${sterilizationPrograms || '<p>No programs recorded.</p>'}</div></div>
+                                    <div><h3 class="text-xl font-semibold mb-2">Education & Awareness</h3><div class="space-y-4">${awarenessPrograms || '<p>No programs recorded.</p>'}</div></div>
+                               </div>`;
+                    },
+                    formFields: (item) => {
+                        return `
+                            <div><label>Program Type</label><select name="programType" class="w-full p-2 border"><option ${item.programType === 'Sterilization/Vaccination' ? 'selected':''}>Sterilization/Vaccination</option><option ${item.programType === 'Education/Awareness' ? 'selected':''}>Education/Awareness</option></select></div>
+                            
+                            <div id="sterilization-fields" class="grid grid-cols-1 md:grid-cols-2 gap-4 border p-4 rounded">
+                                <div><label>Date(s)</label><input name="date" type="text" class="w-full p-2 border" value="${item.date || today()}" placeholder="e.g., Apr 27-28, 2025"></div>
+                                <div><label>Area Name</label><input name="areaName" class="w-full p-2 border" value="${item.areaName || ''}"></div>
+                                <div><label>Dogs (Pets)</label><input name="dogsPets" type="number" class="w-full p-2 border" value="${item.dogsPets || 0}"></div>
+                                <div><label>Cats (Pets)</label><input name="catsPets" type="number" class="w-full p-2 border" value="${item.catsPets || 0}"></div>
+                                <div><label>Dogs (Stray)</label><input name="dogsStray" type="number" class="w-full p-2 border" value="${item.dogsStray || 0}"></div>
+                                <div><label>Cats (Stray)</label><input name="catsStray" type="number" class="w-full p-2 border" value="${item.catsStray || 0}"></div>
+                                <div><label>Rabies Vaccinations</label><input name="rabiesVaccinations" type="number" class="w-full p-2 border" value="${item.rabiesVaccinations || 0}"></div>
+                                <div><label>Parvo Vaccinations</label><input name="parvoVaccinations" type="number" class="w-full p-2 border" value="${item.parvoVaccinations || 0}"></div>
+                                <div><label>Vet Cost (LKR)</label><input name="vetCost" type="number" class="w-full p-2 border" value="${item.vetCost || 0}"></div>
+                                <div><label>Dog Catcher Cost (LKR)</label><input name="catcherCost" type="number" class="w-full p-2 border" value="${item.catcherCost || 0}"></div>
+                                <div><label>Logistics Cost (LKR)</label><input name="logisticsCost" type="number" class="w-full p-2 border" value="${item.logisticsCost || 0}"></div>
+                                <hr class="md:col-span-2">
+                                <div><label class="font-bold">Total Sterilizations</label><input id="totalSterilizations" name="totalSterilizations" type="number" class="w-full p-2 border bg-gray-100" value="${item.totalSterilizations || 0}" readonly></div>
+                                <div><label class="font-bold">Total Cost</label><input id="totalCost" name="totalCost" type="text" class="w-full p-2 border bg-gray-100" value="${item.totalCost || '0.00'}" readonly></div>
+                                <div class="md:col-span-2"><label class="font-bold">Cost per Sterilization</label><input id="costPerSterilization" name="costPerSterilization" type="text" class="w-full p-2 border bg-gray-100" value="${item.costPerSterilization || '0.00'}" readonly></div>
+                            </div>
+                            
+                            <div id="awareness-fields" class="grid grid-cols-1 md:grid-cols-2 gap-4 border p-4 rounded" style="display:none;">
+                                <div><label>Date</label><input name="awarenessDate" class="w-full p-2 border" value="${item.awarenessDate || today()}"></div>
+                                <div><label>Program Type</label><select name="awarenessType" class="w-full p-2 border"><option>School</option><option>University</option><option>Community</option></select></div>
+                                <div class="md:col-span-2"><label>Location/Institution</label><input name="location" class="w-full p-2 border" value="${item.location || ''}"></div>
+                                <div><label>Facilitator</label><input name="facilitator" class="w-full p-2 border" value="${item.facilitator || ''}"></div>
+                                <div><label>Participants</label><input name="participants" type="number" class="w-full p-2 border" value="${item.participants || 0}"></div>
+                                <div><label>Audience Type</label><input name="audienceType" class="w-full p-2 border" value="${item.audienceType || ''}"></div>
+                                <div class="md:col-span-2"><label>Topics Covered</label><input name="topics" class="w-full p-2 border" value="${item.topics || ''}"></div>
+                                <div class="md:col-span-2"><label>Activities</label><input name="activities" class="w-full p-2 border" value="${item.activities || ''}"></div>
+                                 <div class="md:col-span-2"><label>Remarks</label><textarea name="remarks" class="w-full p-2 border">${item.remarks || ''}</textarea></div>
+                                <div><label>Total Cost (LKR)</label><input name="awarenessCost" type="number" class="w-full p-2 border" value="${item.awarenessCost || 0}"></div>
+                            </div>
+                        `;
+                    }
+                },
+                 { id: 'outbreaks', title: 'Outbreaks', itemName: 'Outbreak', render: (data) => `<table class="min-w-full bg-white text-sm"><thead class="bg-gray-200"><tr>${['Date', 'Disease', 'Status', 'Details', 'Actions'].map(h => `<th class="py-2 px-3 text-left">${h}</th>`).join('')}</tr></thead><tbody>${(data||[]).map(o => `<tr><td class="py-2 px-3">${esc(o.date)}</td><td class="py-2 px-3">${esc(o.disease)}</td><td class="py-2 px-3"><span class="pill ${getOutbreakStatusColor(o.status)}">${esc(o.status)}</span></td><td class="py-2 px-3">${esc(o.details)}</td><td class="py-2 px-3"><button onclick="window.openAddEditModal('outbreaks', '${o.id}')" class="bg-yellow-500 text-white px-2 py-1 rounded hover:bg-yellow-600">Edit</button></td></tr>`).join('')}</tbody></table>`, formFields: (item) => [`<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div><label>Date</label><input name="date" type="date" class="w-full p-2 border" value="${item.date || today()}"></div>`, `<div><label>Disease</label><input name="disease" class="w-full p-2 border" value="${item.disease || ''}"></div>`, `<div><label>Status</label><select name="status" class="w-full p-2 border"><option ${item.status === 'Active' ? 'selected' : ''}>Active</option><option ${item.status === 'Contained' ? 'selected' : ''}>Contained</option><option ${item.status === 'Resolved' ? 'selected' : ''}>Resolved</option></select></div>`, `<div class="md:col-span-2"><label>Details</label><input name="details" class="w-full p-2 border" value="${item.details || ''}"></div></div>`].join('') }
+            ];
+            
+            moduleConfigs.forEach(createModule);
+            
+            const animalUnsubscribe = onSnapshot(collection(db, "users", userId, `animals`), (snapshot) => { 
+                animals = snapshot.docs.map(d => ({id:d.id, ...d.data()})); 
+                if(document.getElementById('animals').classList.contains('active')) {
+                    renderAnimalGrid();
+                }
+                updateNavCounts();
+                updateNotifications(); // Refresh notifications whenever animal data changes
+            }, (error) => handleFirestoreError(error, 'animals'));
+            unsubscribeListeners.push(animalUnsubscribe);
+
+            const stockHistoryUnsubscribe = onSnapshot(collection(db, "users", userId, "stockHistory"), (snapshot) => { stockHistory = snapshot.docs.map(d => ({id:d.id, ...d.data()})); }, (error) => handleFirestoreError(error, 'stockHistory'));
+            unsubscribeListeners.push(stockHistoryUnsubscribe);
+
+            document.querySelectorAll('.nav-link').forEach(link => { link.addEventListener('click', () => { 
+                document.querySelectorAll('.nav-link, .tab-content').forEach(el => el.classList.remove('active'));
+                link.classList.add('active');
+                const tabId = link.dataset.tab;
+                document.getElementById(tabId).classList.add('active');
+                if (tabId === 'reporting') displayReportingTab();
+                else if (tabId === 'data') displayDataTab();
+                else if (modules[tabId]) modules[tabId].display();
+                else if (tabId === 'animals') renderAnimalGrid();
+             }); });
+            document.getElementById('logout-button').addEventListener('click', handleLogout);
+            closeModalBtn.addEventListener('click', () => modal.classList.remove('show'));
+            modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('show'); });
+            loadingOverlay.style.display = 'none';
+        }
+
+        window.openAddVehicleActivityModal = () => {
+            const vehicleOptions = vehicles
+                .filter(v => v.type === 'Vehicle')
+                .map(v => `<option value="${v.id}">${esc(v.name)} (${esc(v.registrationNumber)})</option>`).join('');
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Add Vehicle Activity</h2>`;
+            modalBody.innerHTML = `
+                <form id="vehicleActivityForm" class="space-y-4 text-sm">
+                    <div>
+                        <label class="font-semibold">Select Vehicle</label>
+                        <select name="vehicleId" class="w-full p-2 border rounded mt-1" required>
+                            <option value="">-- Choose a Vehicle --</option>
+                            ${vehicleOptions}
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="font-semibold">Activity Type</label>
+                            <select name="type" class="w-full p-2 border rounded mt-1">
+                                <option>Daily Mileage</option>
+                                <option>Fueling</option>
+                                <optgroup label="Maintenance">
+                                    <option>Battery Replacement</option>
+                                    <option>Brake Check</option>
+                                    <option>Tire Replacement</option>
+                                    <option>Air Filter Change</option>
+                                    <option>Wiper Blade Change</option>
+                                    <option>Radiator/AC Service</option>
+                                </optgroup>
+                                <optgroup label="Services">
+                                    <option>Full Service</option>
+                                    <option>Oil Change</option>
+                                </optgroup>
+                                <option>Other</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="font-semibold">Date</label>
+                            <input name="date" type="date" class="w-full p-2 border rounded mt-1" value="${today()}">
+                        </div>
+                    </div>
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Mileage</legend>
+                        <div>
+                            <label class="font-semibold">Day's Mileage (km)</label>
+                            <input name="dayMileage" type="number" min="0" class="w-full p-2 border rounded mt-1" placeholder="Distance covered today">
+                        </div>
+                    </fieldset>
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Fuel</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div>
+                                <label class="font-semibold">Fuel Cost (Rs.)</label>
+                                <input name="fuelCost" type="number" min="0" class="w-full p-2 border rounded mt-1" placeholder="Total cost">
+                            </div>
+                            <div>
+                                <label class="font-semibold">Fuel Litres</label>
+                                <input name="fuelLitres" type="number" min="0" step="0.01" class="w-full p-2 border rounded mt-1" placeholder="Litres pumped">
+                            </div>
+                        </div>
+                    </fieldset>
+                    <div>
+                        <label class="font-semibold">Notes / Details</label>
+                        <textarea name="notes" class="w-full p-2 border rounded mt-1" placeholder="e.g., Service details, location of fueling..."></textarea>
+                    </div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="bg-gray-500 text-white px-4 py-2 rounded" onclick="window.closeAppModal()">Cancel</button>
+                        <button type="button" class="bg-green-600 text-white px-4 py-2 rounded" onclick="window.saveVehicleActivity()">Save Activity</button>
+                    </div>
+                </form>
+            `;
+            modal.classList.add('show');
+        };
+
+        window.saveVehicleActivity = async () => {
+            try {
+                const form = document.getElementById('vehicleActivityForm');
+                const vehicleId = form.querySelector('[name="vehicleId"]').value;
+                if (!vehicleId) return showAppAlert('Error', 'Please select a vehicle.');
+
+                const vehicleRef = doc(db, "users", userId, "vehicles", vehicleId);
+                const vehicleDoc = await getDoc(vehicleRef);
+                const vehicleData = vehicleDoc.data();
+
+                const dayMileage = Number(form.querySelector('[name="dayMileage"]').value) || 0;
+                const fuelCost = Number(form.querySelector('[name="fuelCost"]').value) || 0;
+
+                const newTotalMileage = (Number(vehicleData.mileage) || 0) + dayMileage;
+                const newTotalFuelCost = (Number(vehicleData.totalFuelCost) || 0) + fuelCost;
+
+                const newActivity = {
+                    date: form.querySelector('[name="date"]').value || today(),
+                    type: form.querySelector('[name="type"]').value,
+                    dayMileage: dayMileage,
+                    fuelCost: fuelCost,
+                    fuelLitres: Number(form.querySelector('[name="fuelLitres"]').value) || 0,
+                    notes: form.querySelector('[name="notes"]').value || '',
+                    mileageBefore: vehicleData.mileage || 0,
+                    mileageAfter: newTotalMileage
+                };
+
+                const updatedActivityLog = [newActivity, ...(vehicleData.activityLog || [])];
+
+                await updateDoc(vehicleRef, {
+                    mileage: newTotalMileage,
+                    totalFuelCost: newTotalFuelCost,
+                    activityLog: updatedActivityLog
+                });
+
+                showAppAlert('Success', 'Vehicle activity has been logged.');
+                 closeAppModal();
+            } catch (e) {
+                console.error('Error saving vehicle activity:', e);
+                handleFirestoreError(e, 'saving vehicle activity');
+            }
+        };
+
+        window.openVehicleLogModal = (vehicleId) => {
+            const vehicle = vehicles.find(v => v.id === vehicleId);
+            if (!vehicle) return showAppAlert('Not Found', 'Could not find this vehicle.');
+
+            const logRows = (vehicle.activityLog || []).map(log => `
+                <tr class="border-b">
+                    <td class="py-2 px-3">${esc(log.date)}</td>
+                    <td class="py-2 px-3">${esc(log.type)}</td>
+                    <td class="py-2 px-3">${esc(log.dayMileage)} km</td>
+                    <td class="py-2 px-3">Rs. ${esc(log.fuelCost)}</td>
+                    <td class="py-2 px-3">${esc(log.fuelLitres)} L</td>
+                    <td class="py-2 px-3">${esc(log.notes)}</td>
+                </tr>
+            `).join('') || `<tr><td colspan="6" class="py-4 text-center text-gray-500">No activity log yet.</td></tr>`;
+
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Activity Log: ${esc(vehicle.name)}</h2>`;
+            modalBody.innerHTML = `
+                <div class="overflow-x-auto">
+                    <table class="min-w-full bg-white text-sm">
+                        <thead class="bg-gray-200">
+                            <tr>
+                                <th class="py-2 px-3 text-left">Date</th>
+                                <th class="py-2 px-3 text-left">Type</th>
+                                <th class="py-2 px-3 text-left">Mileage Added</th>
+                                <th class="py-2 px-3 text-left">Fuel Cost</th>
+                                <th class="py-2 px-3 text-left">Fuel Litres</th>
+                                <th class="py-2 px-3 text-left">Notes</th>
+                            </tr>
+                        </thead>
+                        <tbody>${logRows}</tbody>
+                    </table>
+                </div>
+            `;
+            modal.classList.add('show');
+        };
+        
+        // --- EVENT LISTENERS & INITIAL CALLS ---
+        window.toggleHospital = (value) => document.getElementById('hospitalDiv').classList.toggle('hidden', value !== 'Hospitalized');
+        window.toggleOtherHospital = (value) => document.getElementById('hospitalOtherDiv').classList.toggle('hidden', value !== 'Other');
+    </script>
+</body>
+</html>

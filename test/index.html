@@ -1,0 +1,196 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Baw Baw Animal Welfare Dashboard</title>
+    <meta property="og:title" content="Baw Baw Animal Welfare Dashboard">
+    <meta property="og:description" content="Animal welfare management system for Baw Baw Sanctuary, Hakmana.">
+    <meta property="og:image" content="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg">
+    <meta property="og:image:width" content="400">
+    <meta property="og:image:height" content="400">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- External Libraries for Reporting -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .modal { display: none; }
+        .modal.show { display: flex; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .nav-link {
+            cursor: pointer;
+            padding: 0.75rem 1.25rem;
+            border-bottom: 3px solid transparent;
+            transition: all 0.3s ease;
+        }
+        .nav-link.active { border-color: #3b82f6; color: #3b82f6; }
+        .low-stock { background-color: #fee2e2; color: #b91c1c; font-weight: bold; }
+        #loader {
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid #3498db;
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .collapsible-header { cursor: pointer; }
+        .collapsible-content { max-height: 0; overflow: hidden; transition: max-height 0.3s ease-out; }
+        .collapsible-content.open { max-height: 3500px; /* Increased for more fields */ }
+        .pill { padding: 0.25rem 0.5rem; border-radius: 9999px; font-size: 0.75rem; font-weight: 600; }
+        .news-ticker {
+            width: 100%;
+            background-color: #1f2937;
+            color: white;
+            padding: 0.5rem;
+            overflow: hidden;
+            white-space: nowrap;
+            box-sizing: border-box;
+            border-radius: 0.5rem;
+        }
+        .news-ticker p {
+            display: inline-block;
+            padding-left: 100%;
+            animation: marquee 20s linear infinite;
+        }
+        @keyframes marquee {
+            0%   { transform: translate(0, 0); }
+            100% { transform: translate(-100%, 0); }
+        }
+        .nav-link .pill {
+            display: none;
+        }
+        .nav-link.active .pill {
+            display: inline-block;
+        }
+        .spinner {
+            animation: spin 1s linear infinite;
+            display: inline-block;
+            margin-right: 0.5rem;
+        }
+        @media print {
+            body > *:not(#appModal), .no-print {
+                display: none !important;
+            }
+            #appModal, #appModal > div {
+                all: initial;
+                display: block;
+                box-shadow: none;
+                border: none;
+            }
+            .collapsible-content {
+                max-height: none !important;
+                overflow: visible !important;
+                display: block !important;
+            }
+            img {
+                max-width: 100% !important;
+                page-break-inside: avoid;
+            }
+            h2, h3, h4 {
+                page-break-after: avoid;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 no-print">
+        <div id="loader"></div>
+    </div>
+
+    <!-- Auth Container -->
+    <div id="auth-container" class="min-h-screen flex items-center justify-center no-print">
+        <div class="max-w-md w-full bg-white p-8 rounded-lg shadow-md">
+            <img src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg" alt="Baw Baw Logo" class="mx-auto h-24 w-auto mb-6">
+            <div id="auth-content">
+                <!-- Login / Signup forms will be rendered here -->
+            </div>
+             <p id="auth-error" class="text-red-500 text-sm mt-2 text-center"></p>
+        </div>
+    </div>
+
+    <!-- Dashboard Container -->
+    <div id="dashboard-container" class="hidden no-print">
+        <div id="error-container"></div>
+        <div class="container mx-auto p-4 sm:p-6 lg:p-8">
+            <header class="bg-white rounded-lg shadow-md p-6 mb-8 flex flex-col sm:flex-row justify-between items-center">
+                <div class="flex items-center mb-4 sm:mb-0">
+                    <img src="https://ebawbaw.lk/hakmana/assets/bawbaw-logo.jpg" alt="Baw Baw Animal Welfare Logo" class="h-16 w-auto mr-4" onerror="this.onerror=null;this.src='https://placehold.co/100x100/f87171/ffffff?text=Logo';">
+                    <div>
+                        <h1 class="text-2xl sm:text-3xl font-bold text-gray-800">Baw Baw Animal Welfare Dashboard</h1>
+                    </div>
+                </div>
+                
+                <div class="flex items-center gap-4">
+                    <!-- Notification Bell -->
+                    <div class="relative cursor-pointer flex items-center" onclick="window.openNotificationsModal()" title="Hospital Follow-ups">
+                        <svg class="w-8 h-8 text-gray-500 hover:text-gray-800 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
+                        <span id="notification-badge" class="absolute top-0 right-0 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-white transform translate-x-1/4 -translate-y-1/4 bg-red-600 rounded-full hidden border-2 border-white">0</span>
+                    </div>
+                    <button id="logout-button" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg">Log Out</button>
+                </div>
+            </header>
+
+            <div id="outbreak-ticker-container" class="mb-4"></div>
+
+            <div class="bg-white rounded-t-lg shadow-md">
+                <nav class="flex flex-wrap border-b">
+                    <a class="nav-link active" data-tab="animals">Animal Dashboard <span id="animal-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="programs">Monthly Programs</a>
+                    <a class="nav-link" data-tab="donations">Donations</a>
+                    <a class="nav-link" data-tab="costs">Monthly Costs</a>
+                    <a class="nav-link" data-tab="stock">Stock <span id="stock-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="vehicles">Vehicles & Machines <span id="vehicle-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="hr">HR <span id="hr-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="reporting">Reporting</a>
+                    <a class="nav-link" data-tab="data">Data Management</a>
+                    <a class="nav-link" data-tab="treatments">Treatments <span id="treatment-count" class="pill bg-gray-200 text-gray-700"></span></a>
+                    <a class="nav-link" data-tab="activity-log">Activity Log</a>
+                    <a class="nav-link" data-tab="outbreaks">Outbreaks</a>
+                </nav>
+            </div>
+
+            <div id="animals" class="tab-content active"></div>
+            <div id="stock" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="hr" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="vehicles" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="donations" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="costs" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="programs" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="outbreaks" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="reporting" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="treatments" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="activity-log" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+            <div id="data" class="tab-content bg-white rounded-b-lg shadow-md p-6"></div>
+        </div>
+    </div>
+
+    <!-- Main Modal -->
+    <div id="appModal" class="modal fixed inset-0 bg-black bg-opacity-50 items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-4xl max-h-full overflow-y-auto">
+            <div class="p-6">
+                <div class="flex justify-between items-start">
+                    <div id="modalHeader" class="w-full"></div>
+                    <button id="closeModal" class="text-gray-500 hover:text-gray-800 text-3xl">&times;</button>
+                </div>
+                <div id="modalBody" class="mt-4"></div>
+            </div>
+        </div>
+    </div>
+    
+    <script type="module" src="modules/app.js"></script>
+</body>
+</html>
+
+

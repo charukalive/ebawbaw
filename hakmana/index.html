@@ -1,0 +1,1050 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hakmana Animal Health Dashboard</title>
+    
+    <!-- Tailwind CSS for Styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Babel for translating React (JSX) in the browser -->
+    <script src="https://unpkg.com/@babel/standalone@7.24.4/babel.min.js"></script>
+    
+    <!-- SheetJS (XLSX) for Excel Export -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+    <!-- Chart.js for Dashboard Charts -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <!-- Google Maps API -->
+    <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDRb395QZ0Skecbl9bBr_iH-su2F60l1Rs&libraries=places"></script>
+
+    <!-- Import Map to tell the browser where to find React and Firebase -->
+    <script type="importmap">
+    {
+      "imports": {
+        "react": "https://esm.sh/react@18.2.0",
+        "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+        "lucide-react": "https://esm.sh/lucide-react@0.263.1",
+        "firebase/app": "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js",
+        "firebase/auth": "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js",
+        "firebase/firestore": "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js"
+      }
+    }
+    </script>
+
+    <style>
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-slide-in { animation: slideIn 0.3s ease-out forwards; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useMemo } from 'react';
+        import ReactDOM from 'react-dom/client';
+        import { 
+            Dog, Syringe, Scissors, HeartHandshake, MapPin, 
+            Phone, Users, Stethoscope, AlertCircle, Plus, 
+            Search, Edit, Trash2, X, Save, Download, Home,
+            LayoutDashboard, ShieldCheck, CheckCircle, Clock, PieChart
+        } from 'lucide-react';
+        
+        import { initializeApp } from "firebase/app";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "firebase/auth";
+        import { 
+            getFirestore, collection, addDoc, updateDoc, deleteDoc, 
+            doc, onSnapshot, serverTimestamp, query 
+        } from "firebase/firestore";
+
+        // --- Firebase Configuration & Setup ---
+        let app, auth, db;
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'hakmana-dashboard-app';
+        
+        try {
+            // Support both Canvas environment and local fallback
+            const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+                apiKey: "AIzaSyCmQ6ncd9Rj91DiW-uFgUWOqBb28dIoucM",
+                authDomain: "hakmana-e3d9a.firebaseapp.com",
+                projectId: "hakmana-e3d9a",
+                storageBucket: "hakmana-e3d9a.firebasestorage.app",
+                messagingSenderId: "1088231097525",
+                appId: "1:1088231097525:web:f79a4abac892df68762afc"
+            };
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } catch (e) {
+            console.error("Firebase init error", e);
+        }
+
+        // Helper to get correct paths whether in Canvas preview or local
+        const getCollectionRef = (collectionName) => {
+             if (typeof __app_id !== 'undefined') {
+                 return collection(db, 'artifacts', appId, 'public', 'data', collectionName);
+             }
+             return collection(db, collectionName); 
+        };
+
+        const MASTER_PASSWORD = 'hakmana2026';
+
+        // --- Global UI Toast / Confirm ---
+        const CustomOverlay = () => {
+            const [toast, setToast] = useState(null);
+            const [confirmState, setConfirmState] = useState(null);
+
+            useEffect(() => {
+                const handleToast = (e) => { setToast(e.detail); setTimeout(() => setToast(null), 3000); };
+                const handleConfirm = (e) => { setConfirmState(e.detail); };
+                window.addEventListener('showToast', handleToast);
+                window.addEventListener('showConfirm', handleConfirm);
+                return () => { window.removeEventListener('showToast', handleToast); window.removeEventListener('showConfirm', handleConfirm); }
+            }, []);
+
+            return (
+                <>
+                    {toast && (<div className="fixed bottom-6 right-6 bg-slate-800 text-white px-6 py-4 rounded-2xl shadow-2xl shadow-indigo-500/20 z-[100] animate-slide-in font-bold flex items-center gap-3"><CheckCircle className="h-5 w-5 text-emerald-400"/> {toast}</div>)}
+                    {confirmState && (
+                        <div className="fixed inset-0 bg-black/60 backdrop-blur-md flex items-center justify-center z-[100] animate-slide-in p-4">
+                            <div className="bg-white p-8 rounded-3xl shadow-2xl max-w-sm w-full">
+                                <div className="bg-rose-50 w-16 h-16 rounded-full flex items-center justify-center mb-6">
+                                    <AlertCircle className="h-8 w-8 text-rose-500" />
+                                </div>
+                                <h3 className="text-xl font-black text-slate-800 mb-2">Confirm Action</h3>
+                                <p className="text-slate-500 mb-8 font-medium">{confirmState.message}</p>
+                                <div className="flex justify-end gap-3">
+                                    <button onClick={() => setConfirmState(null)} className="px-5 py-2.5 font-bold text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200 transition-colors">Cancel</button>
+                                    <button onClick={() => { confirmState.onConfirm(); setConfirmState(null); }} className="px-5 py-2.5 font-bold text-white bg-rose-600 rounded-xl hover:bg-rose-700 shadow-lg shadow-rose-500/30 transition-colors">Confirm</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </>
+            )
+        }
+
+        const showToast = (msg) => window.dispatchEvent(new CustomEvent('showToast', {detail: msg}));
+        const showConfirm = (msg, action) => window.dispatchEvent(new CustomEvent('showConfirm', {detail: {message: msg, onConfirm: action}}));
+
+        // --- Helpers ---
+        const formatWhatsApp = (num) => num ? `https://wa.me/${num.replace(/\D/g, '')}` : null;
+        
+        // Approximate boundary coordinates for Hakmana Pradeshiya Sabha
+        const HAKMANA_BOUNDARY_COORDS = [
+            { lat: 6.1601, lng: 80.5901 },
+            { lat: 6.1550, lng: 80.6050 },
+            { lat: 6.1450, lng: 80.6150 },
+            { lat: 6.1300, lng: 80.6250 },
+            { lat: 6.1200, lng: 80.6400 },
+            { lat: 6.1150, lng: 80.6650 },
+            { lat: 6.1000, lng: 80.6900 },
+            { lat: 6.0850, lng: 80.6950 },
+            { lat: 6.0750, lng: 80.7100 },
+            { lat: 6.0600, lng: 80.7050 },
+            { lat: 6.0500, lng: 80.6850 },
+            { lat: 6.0400, lng: 80.6600 },
+            { lat: 6.0450, lng: 80.6400 },
+            { lat: 6.0500, lng: 80.6200 },
+            { lat: 6.0600, lng: 80.6000 },
+            { lat: 6.0750, lng: 80.5850 },
+            { lat: 6.0900, lng: 80.5750 },
+            { lat: 6.1100, lng: 80.5700 },
+            { lat: 6.1350, lng: 80.5750 },
+            { lat: 6.1500, lng: 80.5800 }
+        ];
+
+        // --- Main App Component ---
+        function HakmanaApp() {
+            const [isUnlocked, setIsUnlocked] = useState(false);
+            const [password, setPassword] = useState('');
+            const [user, setUser] = useState(null);
+            const [activeTab, setActiveTab] = useState('dashboard');
+            
+            const [dogs, setDogs] = useState([]);
+            const [adoptions, setAdoptions] = useState([]);
+            const [directory, setDirectory] = useState([]);
+            
+            // App Initialization & Firebase Auth
+            useEffect(() => {
+                if (!isUnlocked) return;
+                const initAuth = async () => {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await signInWithCustomToken(auth, __initial_auth_token);
+                        } else {
+                            await signInAnonymously(auth);
+                        }
+                    } catch(e) { console.error("Auth Error", e); }
+                };
+                initAuth();
+                const unsub = onAuthStateChanged(auth, setUser);
+                return unsub;
+            }, [isUnlocked]);
+
+            // Data Fetching
+            useEffect(() => {
+                if (!user) return;
+                
+                const unsubDogs = onSnapshot(query(getCollectionRef('hakmana_dogs')), (snap) => {
+                    setDogs(snap.docs.map(d => ({id: d.id, ...d.data()})).sort((a,b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)));
+                }, e => console.error(e));
+
+                const unsubAdoptions = onSnapshot(query(getCollectionRef('hakmana_adoptions')), (snap) => {
+                    setAdoptions(snap.docs.map(d => ({id: d.id, ...d.data()})));
+                }, e => console.error(e));
+
+                const unsubDir = onSnapshot(query(getCollectionRef('hakmana_directory')), (snap) => {
+                    setDirectory(snap.docs.map(d => ({id: d.id, ...d.data()})));
+                }, e => console.error(e));
+
+                return () => { unsubDogs(); unsubAdoptions(); unsubDir(); };
+            }, [user]);
+
+            // --- Dashboard Stats ---
+            const stats = useMemo(() => {
+                let domesticSterilized = 0;
+                let straySterilized = 0;
+                let totalRabies = 0;
+                let activeAdoptions = adoptions.filter(a => a.status === 'Looking for Home' || a.status === 'Trial').length;
+
+                dogs.forEach(d => {
+                    if (d.sterilized === 'Yes') {
+                        if (d.type === 'Domestic / Owned') domesticSterilized++;
+                        else straySterilized++;
+                    }
+                    if (d.rabiesVaccinated === 'Yes') totalRabies++;
+                });
+
+                return { domesticSterilized, straySterilized, totalRabies, activeAdoptions };
+            }, [dogs, adoptions]);
+
+            if (!isUnlocked) {
+                return (
+                    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 relative overflow-hidden">
+                        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-indigo-200/50 rounded-full blur-3xl"></div>
+                        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-rose-200/50 rounded-full blur-3xl"></div>
+
+                        <div className="bg-white/80 backdrop-blur-xl p-10 rounded-3xl shadow-2xl shadow-indigo-500/10 w-full max-w-md border border-slate-100 relative z-10 animate-slide-in">
+                            <div className="text-center mb-10 flex flex-col items-center">
+                                <div className="flex gap-4 mb-6 justify-center items-center">
+                                    <img src="assets/hakmana-logo.jpg" alt="Hakmana Pradeshiya Sabha" className="h-20 w-20 rounded-full object-contain shadow-md border border-slate-200" />
+                                    <img src="assets/bawbaw-logo.jpg" alt="Baw Baw Animal Welfare" className="h-20 w-20 rounded-full object-contain shadow-md border border-slate-200" />
+                                </div>
+                                <h1 className="text-3xl font-black text-slate-800 tracking-tight">Hakmana Animal Health</h1>
+                                <p className="text-slate-500 mt-3 font-medium">Pradeshiya Sabha Dashboard</p>
+                            </div>
+                            <form onSubmit={(e) => { e.preventDefault(); if(password===MASTER_PASSWORD) setIsUnlocked(true); else alert('Incorrect Password'); }}>
+                                <input type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter Master Password" autoFocus
+                                    className="w-full px-5 py-4 bg-slate-50/50 border border-slate-200 rounded-xl mb-6 outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-inner" />
+                                <button type="submit" className="w-full bg-indigo-600 text-white font-bold text-lg py-4 rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-500/30 transition-all hover:-translate-y-1">Access Dashboard</button>
+                            </form>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen pb-12">
+                    <CustomOverlay />
+                    
+                    {/* Header & Nav */}
+                    <header className="bg-white/80 backdrop-blur-lg border-b border-slate-200 shadow-sm sticky top-0 z-20">
+                        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col md:flex-row justify-between items-center gap-4">
+                            <div className="flex flex-col md:flex-row items-center gap-4 w-full md:w-auto">
+                                <div className="flex items-center gap-3">
+                                    <img src="assets/hakmana-logo.jpg" alt="Hakmana Pradeshiya Sabha" className="h-12 w-12 rounded-full object-contain shadow-md border border-slate-200" />
+                                    <div>
+                                        <h1 className="text-xl font-black text-slate-800 leading-tight">Hakmana Pradeshiya Sabha</h1>
+                                        <p className="text-[10px] text-indigo-600 font-bold uppercase tracking-widest">Animal Health Dashboard</p>
+                                    </div>
+                                </div>
+                                <div className="hidden md:block h-8 w-px bg-slate-200"></div>
+                                <div className="flex items-center gap-2">
+                                    <div className="text-right">
+                                        <p className="text-[10px] text-slate-500 uppercase font-semibold">In Collaboration With</p>
+                                        <p className="text-xs font-bold text-slate-700">Baw Baw Animal Welfare</p>
+                                    </div>
+                                    <img src="assets/bawbaw-logo.jpg" alt="Baw Baw Animal Welfare" className="h-10 w-10 rounded-full object-contain shadow-sm border border-slate-200" />
+                                </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full md:w-auto bg-slate-100/50 p-1 rounded-2xl border border-slate-200/50 mt-3 md:mt-0">
+                                {[
+                                    {id: 'dashboard', icon: LayoutDashboard, label: 'Overview'},
+                                    {id: 'dogs', icon: Syringe, label: 'Vax & Sterilization'},
+                                    {id: 'adoptions', icon: HeartHandshake, label: 'Adoptions'},
+                                    {id: 'directory', icon: Users, label: 'Directory'},
+                                    {id: 'map', icon: MapPin, label: 'Locations'}
+                                ].map(tab => (
+                                    <button key={tab.id} onClick={() => setActiveTab(tab.id)} 
+                                        className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-sm whitespace-nowrap transition-all duration-200 ${activeTab === tab.id ? 'bg-white text-indigo-600 shadow-sm border border-slate-200/50' : 'text-slate-500 hover:text-indigo-600 hover:bg-white/50'}`}>
+                                        <tab.icon className="h-4 w-4" /> {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-7xl mx-auto p-4 mt-4">
+                        {activeTab === 'dashboard' && <DashboardView stats={stats} dogs={dogs} adoptions={adoptions} />}
+                        {activeTab === 'dogs' && <DogsView dogs={dogs} />}
+                        {activeTab === 'adoptions' && <AdoptionsView adoptions={adoptions} dogs={dogs} />}
+                        {activeTab === 'directory' && <DirectoryView directory={directory} />}
+                        {activeTab === 'map' && <MapView dogs={dogs} />}
+                    </main>
+                </div>
+            );
+        }
+
+        // --- View Components ---
+
+        const LocationPicker = ({ mapPin, onLocationSelect }) => {
+            const mapRef = React.useRef(null);
+            const mapInstance = React.useRef(null);
+            const markerRef = React.useRef(null);
+            const searchInputRef = React.useRef(null);
+
+            useEffect(() => {
+                if (!mapRef.current || !window.google) return;
+
+                let initialLat = 6.0156;
+                let initialLng = 80.6483;
+
+                if (mapPin) {
+                    const match = mapPin.match(/(-?\d+\.\d+)[,\s]+(-?\d+\.\d+)/);
+                    if (match) {
+                        initialLat = parseFloat(match[1]);
+                        initialLng = parseFloat(match[2]);
+                    }
+                }
+
+                if (!mapInstance.current) {
+                    mapInstance.current = new window.google.maps.Map(mapRef.current, {
+                        center: { lat: initialLat, lng: initialLng },
+                        zoom: 12,
+                        mapTypeId: "roadmap",
+                    });
+
+                    markerRef.current = new window.google.maps.Marker({
+                        position: { lat: initialLat, lng: initialLng },
+                        map: mapInstance.current,
+                        draggable: true,
+                    });
+
+                    mapInstance.current.addListener('click', (e) => {
+                        const lat = e.latLng.lat();
+                        const lng = e.latLng.lng();
+                        markerRef.current.setPosition(e.latLng);
+                        onLocationSelect(lat, lng);
+                    });
+
+                    markerRef.current.addListener('dragend', (e) => {
+                        const lat = e.latLng.lat();
+                        const lng = e.latLng.lng();
+                        onLocationSelect(lat, lng);
+                    });
+
+                    // Search box integration
+                    if (searchInputRef.current) {
+                        const searchBox = new window.google.maps.places.SearchBox(searchInputRef.current);
+                        mapInstance.current.controls[window.google.maps.ControlPosition.TOP_LEFT].push(searchInputRef.current);
+
+                        searchBox.addListener("places_changed", () => {
+                            const places = searchBox.getPlaces();
+                            if (places.length === 0) return;
+
+                            const place = places[0];
+                            if (!place.geometry || !place.geometry.location) return;
+
+                            mapInstance.current.setCenter(place.geometry.location);
+                            mapInstance.current.setZoom(15);
+                            markerRef.current.setPosition(place.geometry.location);
+
+                            onLocationSelect(place.geometry.location.lat(), place.geometry.location.lng());
+                        });
+                    }
+                } else {
+                     if (mapPin) {
+                        const match = mapPin.match(/(-?\d+\.\d+)[,\s]+(-?\d+\.\d+)/);
+                        if (match) {
+                            const newLat = parseFloat(match[1]);
+                            const newLng = parseFloat(match[2]);
+                            markerRef.current.setPosition({ lat: newLat, lng: newLng });
+                            mapInstance.current.setCenter({ lat: newLat, lng: newLng });
+                        }
+                    }
+                }
+            }, [mapPin, onLocationSelect]);
+
+            return (
+                <div className="relative">
+                    <input
+                        ref={searchInputRef}
+                        type="text"
+                        placeholder="Search for an address..."
+                        className="absolute top-2 left-2 z-10 p-2 border rounded shadow-sm w-64 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <div ref={mapRef} className="w-full h-48 rounded-lg border border-slate-200">
+                        {!window.google && <div className="w-full h-full flex items-center justify-center text-slate-500 bg-slate-50">Loading Map...</div>}
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1 italic">Drag the pin or click on the map to set location accurately.</p>
+                </div>
+            );
+        };
+
+        const DashboardView = ({ stats, dogs, adoptions }) => {
+            const chartRef = React.useRef(null);
+            const chartInstance = React.useRef(null);
+
+            useEffect(() => {
+                if (!chartRef.current) return;
+
+                if (chartInstance.current) {
+                    chartInstance.current.destroy();
+                }
+
+                const ctx = chartRef.current.getContext('2d');
+
+                chartInstance.current = new window.Chart(ctx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Stray Sterilized', 'Domestic Sterilized', 'Active Adoptions'],
+                        datasets: [{
+                            data: [stats.straySterilized, stats.domesticSterilized, stats.activeAdoptions],
+                            backgroundColor: [
+                                '#10b981', // emerald-500
+                                '#a855f7', // purple-500
+                                '#f43f5e'  // rose-500
+                            ],
+                            borderWidth: 0,
+                            hoverOffset: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: {
+                                    padding: 20,
+                                    font: { family: 'sans-serif', size: 12 }
+                                }
+                            }
+                        },
+                        cutout: '70%'
+                    }
+                });
+
+                return () => {
+                    if (chartInstance.current) chartInstance.current.destroy();
+                };
+            }, [stats]);
+
+            return (
+                <div className="space-y-6 animate-slide-in">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 flex items-center justify-between relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-blue-100 to-transparent opacity-50 rounded-bl-full transition-transform group-hover:scale-110"></div>
+                            <div className="relative z-10"><p className="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1">Total Rabies Vax</p><h3 className="text-4xl font-black text-slate-800">{stats.totalRabies}</h3></div>
+                            <div className="p-4 bg-gradient-to-br from-blue-50 to-blue-100 text-blue-600 rounded-2xl relative z-10"><Syringe className="h-7 w-7" /></div>
+                        </div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 flex items-center justify-between relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-emerald-100 to-transparent opacity-50 rounded-bl-full transition-transform group-hover:scale-110"></div>
+                            <div className="relative z-10"><p className="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1">Stray Sterilized</p><h3 className="text-4xl font-black text-slate-800">{stats.straySterilized}</h3></div>
+                            <div className="p-4 bg-gradient-to-br from-emerald-50 to-emerald-100 text-emerald-600 rounded-2xl relative z-10"><Scissors className="h-7 w-7" /></div>
+                        </div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 flex items-center justify-between relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-purple-100 to-transparent opacity-50 rounded-bl-full transition-transform group-hover:scale-110"></div>
+                            <div className="relative z-10"><p className="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1">Domestic Sterilized</p><h3 className="text-4xl font-black text-slate-800">{stats.domesticSterilized}</h3></div>
+                            <div className="p-4 bg-gradient-to-br from-purple-50 to-purple-100 text-purple-600 rounded-2xl relative z-10"><Home className="h-7 w-7" /></div>
+                        </div>
+                        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 flex items-center justify-between relative overflow-hidden group">
+                            <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-rose-100 to-transparent opacity-50 rounded-bl-full transition-transform group-hover:scale-110"></div>
+                            <div className="relative z-10"><p className="text-xs text-slate-500 font-bold uppercase tracking-wider mb-1">Active Adoptions</p><h3 className="text-4xl font-black text-slate-800">{stats.activeAdoptions}</h3></div>
+                            <div className="p-4 bg-gradient-to-br from-rose-50 to-rose-100 text-rose-600 rounded-2xl relative z-10"><HeartHandshake className="h-7 w-7" /></div>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div className="bg-white border border-slate-100 rounded-2xl shadow-lg shadow-indigo-500/5 p-6 flex flex-col">
+                            <h3 className="font-bold text-slate-800 border-b border-slate-100 pb-3 mb-5 flex items-center gap-2"><PieChart className="h-5 w-5 text-indigo-600"/> Impact Overview</h3>
+                            <div className="flex-1 min-h-[250px] relative">
+                                <canvas ref={chartRef}></canvas>
+                            </div>
+                        </div>
+
+                        <div className="bg-white border border-slate-100 rounded-2xl shadow-lg shadow-indigo-500/5 p-6 lg:col-span-1">
+                            <h3 className="font-bold text-slate-800 border-b border-slate-100 pb-3 mb-5 flex items-center gap-2"><Clock className="h-5 w-5 text-indigo-600"/> Recent Dog Registrations</h3>
+                            <div className="space-y-4">
+                                {dogs.slice(0, 5).map(dog => (
+                                    <div key={dog.id} className="flex justify-between items-center bg-slate-50 p-4 rounded-xl border border-slate-100 hover:shadow-md transition-shadow">
+                                        <div>
+                                            <span className="font-bold text-slate-800">{dog.dogId} <span className="text-slate-400 font-normal ml-1">· {dog.description || 'No description'}</span></span>
+                                            <div className="text-xs text-slate-500 mt-2 flex items-center gap-2">
+                                                <span className={`px-2 py-1 rounded-md font-medium ${dog.type === 'Stray' ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'}`}>{dog.type}</span>
+                                                <span className="flex items-center gap-1"><MapPin className="h-3 w-3"/> {dog.location || 'Unknown Area'}</span>
+                                            </div>
+                                        </div>
+                                        <div className="flex gap-2 bg-white p-2 rounded-lg border border-slate-100 shadow-sm">
+                                            {dog.rabiesVaccinated === 'Yes' ? <Syringe className="h-5 w-5 text-blue-500" title="Rabies Vax Done"/> : <Syringe className="h-5 w-5 text-slate-200" title="Pending"/>}
+                                            {dog.sterilized === 'Yes' ? <Scissors className="h-5 w-5 text-emerald-500" title="Sterilized"/> : <Scissors className="h-5 w-5 text-slate-200" title="Pending"/>}
+                                        </div>
+                                    </div>
+                                ))}
+                                {dogs.length === 0 && <p className="text-slate-400 text-sm text-center py-6">No dogs registered yet.</p>}
+                            </div>
+                        </div>
+
+                        <div className="bg-white border border-slate-100 rounded-2xl shadow-lg shadow-indigo-500/5 p-6 lg:col-span-1">
+                            <h3 className="font-bold text-slate-800 border-b border-slate-100 pb-3 mb-5 flex items-center gap-2"><HeartHandshake className="h-5 w-5 text-rose-600"/> Recent Adoptions</h3>
+                            <div className="space-y-4">
+                                {adoptions.slice(0, 5).map(adopt => (
+                                    <div key={adopt.id} className="bg-slate-50 p-4 rounded-xl border border-slate-100 hover:shadow-md transition-shadow">
+                                        <div className="flex justify-between items-start">
+                                            <div className="font-bold text-slate-800">Ref: <span className="text-indigo-600">{adopt.dogRef}</span></div>
+                                            <span className={`text-[10px] px-2 py-1 rounded-md font-bold uppercase tracking-wide ${adopt.status === 'Adopted' ? 'bg-green-100 text-green-700' : adopt.status === 'Returned' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>{adopt.status}</span>
+                                        </div>
+                                        <div className="text-sm text-slate-600 mt-2 font-medium">Adopter: {adopt.adopterName}</div>
+                                        <div className="text-xs text-slate-400 mt-1 font-mono">{adopt.date}</div>
+                                    </div>
+                                ))}
+                                {adoptions.length === 0 && <p className="text-slate-400 text-sm text-center py-6">No adoptions tracked yet.</p>}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const DogsView = ({ dogs }) => {
+            const [filter, setFilter] = useState('All');
+            const [search, setSearch] = useState('');
+            const [isFormOpen, setIsFormOpen] = useState(false);
+            const [editingId, setEditingId] = useState(null);
+            
+            const initialForm = {
+                dogId: '', type: 'Stray', sex: 'Male', description: '', imageUrl: '',
+                ownerName: '', phone: '', location: '', mapPin: '',
+                rabiesVaccinated: 'No', rabiesDate: '',
+                sterilized: 'No', sterDate: '', notes: ''
+            };
+            const [formData, setFormData] = useState(initialForm);
+
+            const filteredDogs = useMemo(() => {
+                return dogs.filter(d => {
+                    const matchSearch = (d.dogId||'').toLowerCase().includes(search.toLowerCase()) || 
+                                        (d.description||'').toLowerCase().includes(search.toLowerCase()) || 
+                                        (d.ownerName||'').toLowerCase().includes(search.toLowerCase());
+                    const matchFilter = filter === 'All' || d.type === filter;
+                    return matchSearch && matchFilter;
+                });
+            }, [dogs, search, filter]);
+
+            const handleSave = async (e) => {
+                e.preventDefault();
+                const data = {...formData, updatedAt: serverTimestamp()};
+                if (!data.dogId) data.dogId = `HAK-${Date.now().toString().slice(-4)}`;
+
+                try {
+                    if (editingId) await updateDoc(doc(getCollectionRef('hakmana_dogs'), editingId), data);
+                    else await addDoc(getCollectionRef('hakmana_dogs'), {...data, createdAt: serverTimestamp()});
+                    showToast("Record Saved!");
+                    setIsFormOpen(false);
+                } catch(err) { console.error(err); showToast("Error saving record"); }
+            };
+
+            const openForm = (dog = null) => {
+                if (dog) { setFormData(dog); setEditingId(dog.id); }
+                else { setFormData(initialForm); setEditingId(null); }
+                setIsFormOpen(true);
+            };
+
+            const exportExcel = () => {
+                if(typeof window.XLSX === 'undefined') return showToast("Excel library loading...");
+                const data = filteredDogs.map(d => ({
+                    "ID": d.dogId, "Type": d.type, "Sex": d.sex, "Description": d.description,
+                    "Owner": d.ownerName, "Contact": d.phone, "Location": d.location,
+                    "Rabies Vax": d.rabiesVaccinated, "Rabies Date": d.rabiesDate,
+                    "Sterilized": d.sterilized, "Sterilization Date": d.sterDate,
+                    "Notes": d.notes
+                }));
+                const wb = window.XLSX.utils.book_new();
+                window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(data), "Dogs");
+                window.XLSX.writeFile(wb, "Hakmana_Sterilization_Vax_Records.xlsx");
+            };
+
+            return (
+                <div className="space-y-6 animate-slide-in">
+                    <div className="bg-white p-5 rounded-2xl shadow-lg shadow-indigo-500/5 border border-slate-100 flex flex-col md:flex-row justify-between items-center gap-4">
+                        <div className="flex bg-slate-100 p-1.5 rounded-xl w-full md:w-auto">
+                            {['All', 'Domestic / Owned', 'Stray'].map(f => (
+                                <button key={f} onClick={() => setFilter(f)} className={`flex-1 px-5 py-2.5 rounded-lg text-sm font-bold transition-all duration-200 ${filter === f ? 'bg-white shadow-sm text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}>{f}</button>
+                            ))}
+                        </div>
+                        <div className="flex w-full md:w-auto gap-3">
+                            <div className="relative flex-1">
+                                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                                <input type="text" placeholder="Search ID, name..." value={search} onChange={e=>setSearch(e.target.value)} className="w-full pl-10 pr-4 py-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" />
+                            </div>
+                            <button onClick={exportExcel} className="p-2.5 border border-slate-200 rounded-xl hover:bg-slate-50 text-slate-600 transition-colors" title="Export Excel"><Download className="h-5 w-5"/></button>
+                            <button onClick={() => openForm()} className="bg-indigo-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-indigo-700 shadow-lg shadow-indigo-500/30 transition-colors flex items-center gap-2"><Plus className="h-4 w-4"/> Add Dog</button>
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-2xl shadow-lg shadow-indigo-500/5 border border-slate-100 overflow-hidden">
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-left text-sm">
+                                <thead className="bg-slate-50/50 text-slate-500 uppercase text-xs font-bold tracking-wider">
+                                    <tr>
+                                        <th className="p-5 border-b border-slate-100">Dog Details</th>
+                                        <th className="p-5 border-b border-slate-100">Location / Owner</th>
+                                        <th className="p-5 border-b border-slate-100 text-center">Rabies Vax</th>
+                                        <th className="p-5 border-b border-slate-100 text-center">Sterilization</th>
+                                        <th className="p-5 border-b border-slate-100 text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {filteredDogs.map(d => (
+                                        <tr key={d.id} className="hover:bg-slate-50/80 transition-colors group">
+                                            <td className="p-5 flex items-center gap-4">
+                                                <div className="h-12 w-12 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center shrink-0 overflow-hidden">
+                                                    {d.imageUrl ? <img src={d.imageUrl} alt={d.dogId} className="w-full h-full object-cover" /> : <Dog className="h-6 w-6 text-indigo-400" />}
+                                                </div>
+                                                <div>
+                                                    <div className="font-bold text-indigo-700 text-base">{d.dogId}</div>
+                                                    <div className="text-slate-500 mt-0.5">{d.description} ({d.sex})</div>
+                                                    <div className="text-[10px] font-bold uppercase tracking-wide mt-1.5 px-2.5 py-0.5 rounded-md inline-block bg-slate-100 text-slate-600">{d.type}</div>
+                                                </div>
+                                            </td>
+                                            <td className="p-5">
+                                                {d.type === 'Domestic / Owned' && <div className="font-bold text-slate-800">{d.ownerName}</div>}
+                                                <div className="text-slate-500 mt-1 flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5"/> {d.location || '-'}</div>
+                                                {d.phone && <a href={formatWhatsApp(d.phone)} target="_blank" className="text-emerald-600 text-xs font-bold hover:text-emerald-700 inline-flex items-center gap-1.5 mt-1.5"><Phone className="h-3.5 w-3.5"/> {d.phone}</a>}
+                                            </td>
+                                            <td className="p-5 text-center">
+                                                {d.rabiesVaccinated === 'Yes' ? <span className="bg-blue-50 border border-blue-100 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5"/> Done ({d.rabiesDate})</span> : <span className="bg-slate-50 border border-slate-200 text-slate-500 px-3 py-1.5 rounded-lg text-xs font-bold">Pending</span>}
+                                            </td>
+                                            <td className="p-5 text-center">
+                                                {d.sterilized === 'Yes' ? <span className="bg-emerald-50 border border-emerald-100 text-emerald-700 px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1"><CheckCircle className="h-3.5 w-3.5"/> Done ({d.sterDate})</span> : <span className="bg-slate-50 border border-slate-200 text-slate-500 px-3 py-1.5 rounded-lg text-xs font-bold">Pending</span>}
+                                            </td>
+                                            <td className="p-5 text-right">
+                                                <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                    <button onClick={()=>openForm(d)} className="text-blue-500 p-2 hover:bg-blue-50 rounded-xl transition-colors"><Edit className="h-4 w-4"/></button>
+                                                    <button onClick={()=>showConfirm("Delete this record?", async () => await deleteDoc(doc(getCollectionRef('hakmana_dogs'), d.id)))} className="text-rose-500 p-2 hover:bg-rose-50 rounded-xl transition-colors"><Trash2 className="h-4 w-4"/></button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                    {filteredDogs.length === 0 && <tr><td colSpan="5" className="p-12 text-center text-slate-400 font-medium">No records found.</td></tr>}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    {/* Dog Form Modal */}
+                    {isFormOpen && (
+                        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] overflow-hidden">
+                                <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+                                    <h2 className="font-bold text-lg flex items-center gap-2 text-slate-800"><Dog className="h-5 w-5 text-indigo-600"/> {editingId ? 'Edit Dog Record' : 'New Dog Record'}</h2>
+                                    <button onClick={()=>setIsFormOpen(false)} className="text-slate-400 hover:text-slate-600 transition-colors"><X className="h-5 w-5"/></button>
+                                </div>
+                                <div className="p-6 overflow-y-auto space-y-4">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Dog Type</label><select value={formData.type} onChange={e=>setFormData({...formData, type: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow"><option>Stray</option><option>Domestic / Owned</option></select></div>
+                                        <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Dog ID / Tag #</label><input type="text" value={formData.dogId} onChange={e=>setFormData({...formData, dogId: e.target.value})} placeholder="Auto-generated if empty" className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" /></div>
+                                        <div className="col-span-1 md:col-span-2"><label className="block text-xs font-bold text-slate-500 mb-1.5">Description (Color, Breed, Marks)</label><input type="text" value={formData.description} onChange={e=>setFormData({...formData, description: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" /></div>
+                                        <div className="col-span-1 md:col-span-2"><label className="block text-xs font-bold text-slate-500 mb-1.5">Image URL (Optional)</label><input type="text" value={formData.imageUrl} onChange={e=>setFormData({...formData, imageUrl: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" placeholder="https://..." /></div>
+                                        <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Sex</label><select value={formData.sex} onChange={e=>setFormData({...formData, sex: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow"><option>Male</option><option>Female</option><option>Unknown</option></select></div>
+                                        <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Location Area (Hakmana)</label><input type="text" value={formData.location} onChange={e=>setFormData({...formData, location: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" placeholder="e.g. Kongala, Denagama" /></div>
+
+                                        <div className="col-span-1 md:col-span-2 mt-2">
+                                            <label className="block text-xs font-bold text-slate-500 mb-1.5">Location Selection (Click on map or Drag Pin to adjust)</label>
+                                            <LocationPicker mapPin={formData.mapPin} onLocationSelect={(lat, lng) => setFormData({...formData, mapPin: `${lat}, ${lng}`})} />
+                                            <input type="text" value={formData.mapPin} onChange={e=>setFormData({...formData, mapPin: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-blue-600 mt-2 transition-shadow" placeholder="e.g. 6.0156, 80.6483 or Google Maps Link" />
+                                        </div>
+                                    </div>
+                                    
+                                    {formData.type === 'Domestic / Owned' && (
+                                        <div className="bg-orange-50 p-5 rounded-2xl border border-orange-100 grid grid-cols-1 md:grid-cols-2 gap-4">
+                                            <h3 className="col-span-1 md:col-span-2 text-xs font-bold text-orange-800 uppercase tracking-wide">Owner Details</h3>
+                                            <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Owner Name</label><input type="text" value={formData.ownerName} onChange={e=>setFormData({...formData, ownerName: e.target.value})} className="w-full p-2.5 border border-orange-200 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none transition-shadow" /></div>
+                                            <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Contact Number</label><input type="text" value={formData.phone} onChange={e=>setFormData({...formData, phone: e.target.value})} className="w-full p-2.5 border border-orange-200 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none transition-shadow" /></div>
+                                        </div>
+                                    )}
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div className="bg-blue-50 p-5 rounded-2xl border border-blue-100">
+                                            <h3 className="text-xs font-bold text-blue-800 uppercase tracking-wide mb-3 flex items-center gap-1.5"><Syringe className="h-4 w-4"/> Rabies Vaccination</h3>
+                                            <select value={formData.rabiesVaccinated} onChange={e=>setFormData({...formData, rabiesVaccinated: e.target.value})} className="w-full p-2.5 border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none mb-3 transition-shadow"><option>No</option><option>Yes</option></select>
+                                            {formData.rabiesVaccinated === 'Yes' && (
+                                                <div><label className="block text-[10px] font-bold text-slate-500 mb-1.5">Date</label><input type="date" value={formData.rabiesDate} onChange={e=>setFormData({...formData, rabiesDate: e.target.value})} className="w-full p-2.5 border border-blue-200 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition-shadow" /></div>
+                                            )}
+                                        </div>
+                                        <div className="bg-emerald-50 p-5 rounded-2xl border border-emerald-100">
+                                            <h3 className="text-xs font-bold text-emerald-800 uppercase tracking-wide mb-3 flex items-center gap-1.5"><Scissors className="h-4 w-4"/> Sterilization</h3>
+                                            <select value={formData.sterilized} onChange={e=>setFormData({...formData, sterilized: e.target.value})} className="w-full p-2.5 border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none mb-3 transition-shadow"><option>No</option><option>Yes</option></select>
+                                            {formData.sterilized === 'Yes' && (
+                                                <div><label className="block text-[10px] font-bold text-slate-500 mb-1.5">Date</label><input type="date" value={formData.sterDate} onChange={e=>setFormData({...formData, sterDate: e.target.value})} className="w-full p-2.5 border border-emerald-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none transition-shadow" /></div>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Notes</label><textarea value={formData.notes} onChange={e=>setFormData({...formData, notes: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl h-24 focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" /></div>
+                                </div>
+                                <div className="p-5 border-t border-slate-100 bg-slate-50 flex gap-3">
+                                    <button onClick={()=>setIsFormOpen(false)} className="flex-1 p-3 bg-white border border-slate-200 font-bold text-slate-600 rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
+                                    <button onClick={handleSave} className="flex-1 p-3 bg-indigo-600 font-bold text-white rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-500/30 transition-colors flex items-center justify-center gap-2"><Save className="h-5 w-5"/> Save Record</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const AdoptionsView = ({ adoptions, dogs }) => {
+            const [isFormOpen, setIsFormOpen] = useState(false);
+            const [editingId, setEditingId] = useState(null);
+            const initialForm = { dogRef: '', adopterName: '', phone: '', address: '', date: '', status: 'Looking for Home', notes: '' };
+            const [formData, setFormData] = useState(initialForm);
+
+            const handleSave = async (e) => {
+                e.preventDefault();
+                try {
+                    if (editingId) await updateDoc(doc(getCollectionRef('hakmana_adoptions'), editingId), formData);
+                    else await addDoc(getCollectionRef('hakmana_adoptions'), {...formData, createdAt: serverTimestamp()});
+                    showToast("Adoption Record Saved!");
+                    setIsFormOpen(false);
+                } catch(err) { console.error(err); showToast("Error saving"); }
+            };
+
+            const openForm = (adopt = null) => {
+                if (adopt) { setFormData(adopt); setEditingId(adopt.id); }
+                else { setFormData(initialForm); setEditingId(null); }
+                setIsFormOpen(true);
+            };
+
+            return (
+                <div className="space-y-6 animate-slide-in">
+                    <div className="bg-white p-5 rounded-2xl shadow-lg shadow-indigo-500/5 border border-slate-100 flex justify-between items-center">
+                        <h2 className="font-bold text-xl text-slate-800 flex items-center gap-3"><div className="bg-rose-50 p-2 rounded-xl text-rose-500"><HeartHandshake className="h-6 w-6"/></div> Adoption Tracking</h2>
+                        <button onClick={() => openForm()} className="bg-rose-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-rose-700 shadow-lg shadow-rose-500/30 transition-colors flex items-center gap-2"><Plus className="h-4 w-4"/> New Adoption</button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {adoptions.map(adopt => (
+                            <div key={adopt.id} className="bg-white p-6 rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 flex flex-col h-full hover:-translate-y-1 transition-transform duration-300">
+                                <div className="flex justify-between items-start mb-4">
+                                    <div className="font-black text-indigo-800 text-xl">{adopt.dogRef}</div>
+                                    <span className={`text-[10px] uppercase font-bold px-3 py-1 rounded-full ${adopt.status === 'Adopted' ? 'bg-green-100 text-green-700' : adopt.status === 'Returned' ? 'bg-red-100 text-red-700' : adopt.status === 'Trial' ? 'bg-blue-100 text-blue-700' : 'bg-yellow-100 text-yellow-700'}`}>{adopt.status}</span>
+                                </div>
+                                <div className="space-y-3 flex-1">
+                                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                                        <p className="text-xs text-slate-500 font-medium mb-1">Adopter</p>
+                                        <p className="text-sm font-bold text-slate-800">{adopt.adopterName || 'N/A'}</p>
+                                        {adopt.phone && <a href={formatWhatsApp(adopt.phone)} target="_blank" className="text-emerald-600 text-xs font-bold hover:text-emerald-700 mt-2 flex items-center gap-1.5"><Phone className="h-3.5 w-3.5"/> {adopt.phone}</a>}
+                                    </div>
+                                    <p className="text-xs text-slate-500 flex items-start gap-1.5 px-1"><MapPin className="h-3.5 w-3.5 mt-0.5 shrink-0"/> {adopt.address || 'No address provided'}</p>
+                                    {adopt.notes && <p className="text-xs text-slate-600 p-3 bg-indigo-50/50 rounded-xl border border-indigo-50 italic">"{adopt.notes}"</p>}
+                                </div>
+                                <div className="mt-5 pt-4 border-t border-slate-100 flex justify-between items-center text-xs">
+                                    <span className="text-slate-400 font-mono">{adopt.date || 'Unknown Date'}</span>
+                                    <div className="flex gap-3">
+                                        <button onClick={()=>openForm(adopt)} className="text-blue-600 hover:text-blue-800 font-bold transition-colors">Edit</button>
+                                        <button onClick={()=>showConfirm("Delete this adoption record?", async () => await deleteDoc(doc(getCollectionRef('hakmana_adoptions'), adopt.id)))} className="text-rose-600 hover:text-rose-800 font-bold transition-colors">Delete</button>
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                        {adoptions.length === 0 && <div className="col-span-full p-12 text-center bg-white rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 text-slate-400 font-medium">No adoption records found.</div>}
+                    </div>
+
+                    {isFormOpen && (
+                        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+                                <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+                                    <h2 className="font-bold text-lg text-slate-800 flex items-center gap-2"><HeartHandshake className="h-5 w-5 text-rose-600"/> {editingId ? 'Edit Adoption' : 'New Adoption Tracking'}</h2>
+                                    <button onClick={()=>setIsFormOpen(false)} className="text-slate-400 hover:text-slate-600 transition-colors"><X className="h-5 w-5"/></button>
+                                </div>
+                                <div className="p-6 space-y-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-slate-500 mb-1.5">Dog Reference (ID/Name)</label>
+                                        <input list="dog-list" type="text" value={formData.dogRef} onChange={e=>setFormData({...formData, dogRef: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-shadow" />
+                                        <datalist id="dog-list">{dogs.map(d => <option key={d.id} value={`${d.dogId} - ${d.description}`}/>)}</datalist>
+                                    </div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Status</label><select value={formData.status} onChange={e=>setFormData({...formData, status: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-shadow"><option>Looking for Home</option><option>Trial</option><option>Adopted</option><option>Returned</option></select></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Adopter Name</label><input type="text" value={formData.adopterName} onChange={e=>setFormData({...formData, adopterName: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-shadow" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Contact Phone</label><input type="text" value={formData.phone} onChange={e=>setFormData({...formData, phone: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-shadow" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Address / Area</label><input type="text" value={formData.address} onChange={e=>setFormData({...formData, address: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-shadow" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Date</label><input type="date" value={formData.date} onChange={e=>setFormData({...formData, date: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-rose-500 outline-none transition-shadow" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Notes</label><textarea value={formData.notes} onChange={e=>setFormData({...formData, notes: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl h-24 focus:ring-2 focus:ring-rose-500 outline-none transition-shadow" /></div>
+                                </div>
+                                <div className="p-5 border-t border-slate-100 bg-slate-50 flex gap-3">
+                                    <button onClick={()=>setIsFormOpen(false)} className="flex-1 p-3 bg-white border border-slate-200 font-bold text-slate-600 rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
+                                    <button onClick={handleSave} className="flex-1 p-3 bg-rose-600 font-bold text-white rounded-xl hover:bg-rose-700 shadow-lg shadow-rose-500/30 transition-colors">Save Adoption</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const DirectoryView = ({ directory }) => {
+            const [filter, setFilter] = useState('Vet Clinic');
+            const [isFormOpen, setIsFormOpen] = useState(false);
+            const [editingId, setEditingId] = useState(null);
+            const initialForm = { category: 'Vet Clinic', name: '', role: '', phone: '', address: '', notes: '' };
+            const [formData, setFormData] = useState(initialForm);
+
+            const filteredDir = directory.filter(d => d.category === filter);
+
+            const handleSave = async (e) => {
+                e.preventDefault();
+                try {
+                    if (editingId) await updateDoc(doc(getCollectionRef('hakmana_directory'), editingId), formData);
+                    else await addDoc(getCollectionRef('hakmana_directory'), formData);
+                    showToast("Directory Entry Saved!");
+                    setIsFormOpen(false);
+                } catch(err) { console.error(err); showToast("Error saving"); }
+            };
+
+            const openForm = (entry = null) => {
+                if (entry) { setFormData(entry); setEditingId(entry.id); }
+                else { setFormData({...initialForm, category: filter}); setEditingId(null); }
+                setIsFormOpen(true);
+            };
+
+            return (
+                <div className="space-y-6 animate-slide-in">
+                    <div className="bg-white p-5 rounded-2xl shadow-lg shadow-indigo-500/5 border border-slate-100 flex flex-col md:flex-row justify-between items-center gap-4">
+                        <div className="flex bg-slate-100 p-1.5 rounded-xl w-full md:w-auto">
+                            {['Vet Clinic', 'Volunteer', 'Emergency Contact'].map(f => (
+                                <button key={f} onClick={() => setFilter(f)} className={`flex-1 px-5 py-2.5 rounded-lg text-sm font-bold transition-all duration-200 ${filter === f ? 'bg-white shadow-sm text-indigo-700' : 'text-slate-500 hover:text-slate-800'}`}>{f}</button>
+                            ))}
+                        </div>
+                        <button onClick={() => openForm()} className="bg-indigo-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-indigo-700 shadow-lg shadow-indigo-500/30 transition-colors flex items-center gap-2"><Plus className="h-4 w-4"/> Add Entry</button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {filteredDir.map(entry => (
+                            <div key={entry.id} className="bg-white p-6 rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 relative group overflow-hidden hover:-translate-y-1 transition-transform duration-300">
+                                <div className={`absolute top-0 left-0 w-1.5 h-full ${filter === 'Vet Clinic' ? 'bg-blue-500' : filter === 'Volunteer' ? 'bg-emerald-500' : 'bg-red-500'}`}></div>
+                                <div className="pl-4">
+                                    <h3 className="font-black text-slate-800 text-xl">{entry.name}</h3>
+                                    {entry.role && <p className="text-sm text-indigo-600 font-bold mt-1">{entry.role}</p>}
+                                    <div className="mt-4 space-y-3">
+                                        {entry.phone && <a href={`tel:${entry.phone}`} className="flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-indigo-600 transition-colors"><Phone className="h-4 w-4"/> {entry.phone}</a>}
+                                        {entry.address && <p className="flex items-start gap-2 text-sm text-slate-600"><MapPin className="h-4 w-4 shrink-0 mt-0.5"/> {entry.address}</p>}
+                                        {entry.notes && <p className="text-xs text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-100 mt-3 italic">"{entry.notes}"</p>}
+                                    </div>
+                                    <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity bg-white/90 backdrop-blur rounded-xl shadow-sm border border-slate-200 p-1.5 flex gap-1.5">
+                                        <button onClick={()=>openForm(entry)} className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"><Edit className="h-3.5 w-3.5"/></button>
+                                        <button onClick={()=>showConfirm("Delete this directory entry?", async () => await deleteDoc(doc(getCollectionRef('hakmana_directory'), entry.id)))} className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"><Trash2 className="h-3.5 w-3.5"/></button>
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+                        {filteredDir.length === 0 && <div className="col-span-full p-12 text-center bg-white rounded-2xl border border-slate-100 shadow-lg shadow-indigo-500/5 text-slate-400 font-medium">No {filter}s found in directory.</div>}
+                    </div>
+
+                    {isFormOpen && (
+                        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+                                <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+                                    <h2 className="font-bold text-lg text-slate-800 flex items-center gap-2"><Users className="h-5 w-5 text-indigo-600"/> Directory Entry</h2>
+                                    <button onClick={()=>setIsFormOpen(false)} className="text-slate-400 hover:text-slate-600 transition-colors"><X className="h-5 w-5"/></button>
+                                </div>
+                                <div className="p-6 space-y-4">
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Category</label><select value={formData.category} onChange={e=>setFormData({...formData, category: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow"><option>Vet Clinic</option><option>Volunteer</option><option>Emergency Contact</option></select></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Name</label><input type="text" value={formData.name} onChange={e=>setFormData({...formData, name: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" required/></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Role / Speciality</label><input type="text" value={formData.role} onChange={e=>setFormData({...formData, role: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" placeholder="e.g. Surgeon, Foster Home" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Phone Number</label><input type="text" value={formData.phone} onChange={e=>setFormData({...formData, phone: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Address / Area</label><input type="text" value={formData.address} onChange={e=>setFormData({...formData, address: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" /></div>
+                                    <div><label className="block text-xs font-bold text-slate-500 mb-1.5">Notes</label><textarea value={formData.notes} onChange={e=>setFormData({...formData, notes: e.target.value})} className="w-full p-2.5 border border-slate-200 rounded-xl h-24 focus:ring-2 focus:ring-indigo-500 outline-none transition-shadow" /></div>
+                                </div>
+                                <div className="p-5 border-t border-slate-100 bg-slate-50 flex gap-3">
+                                    <button onClick={()=>setIsFormOpen(false)} className="flex-1 p-3 bg-white border border-slate-200 font-bold text-slate-600 rounded-xl hover:bg-slate-50 transition-colors">Cancel</button>
+                                    <button onClick={handleSave} className="flex-1 p-3 bg-indigo-600 font-bold text-white rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-500/30 transition-colors flex items-center justify-center gap-2"><Save className="h-5 w-5"/> Save Entry</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const MapView = ({ dogs }) => {
+            const mapRef = React.useRef(null);
+            const mapInstance = React.useRef(null);
+            const markers = React.useRef([]);
+            const polygonRef = React.useRef(null);
+            const [showBoundary, setShowBoundary] = useState(true);
+            
+            // Parse coordinates for Google Maps
+            const mappedDogs = useMemo(() => {
+                return dogs.map(d => {
+                    let lat = null, lng = null;
+                    if (d.mapPin) {
+                        // Match lat, lng like "6.0156, 80.6483" or inside a URL
+                        const match = d.mapPin.match(/(-?\d+\.\d+)[,\s]+(-?\d+\.\d+)/);
+                        if (match) {
+                            lat = parseFloat(match[1]);
+                            lng = parseFloat(match[2]);
+                        }
+                    }
+                    return { ...d, lat, lng };
+                }).filter(d => d.mapPin && d.mapPin.trim() !== '');
+            }, [dogs]);
+
+            const dogsWithCoords = mappedDogs.filter(d => d.lat && d.lng);
+            const dogsWithoutCoords = mappedDogs.filter(d => !d.lat || !d.lng);
+
+            useEffect(() => {
+                if (!mapRef.current || !window.google) return;
+                
+                if (!mapInstance.current) {
+                    // Initialize map centered on Hakmana (approx 6.0156, 80.6483)
+                    mapInstance.current = new window.google.maps.Map(mapRef.current, {
+                        center: { lat: 6.0156, lng: 80.6483 },
+                        zoom: 12,
+                        mapTypeId: "roadmap",
+                        styles: [
+                            { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] }
+                        ]
+                    });
+
+                    // Initialize Boundary Polygon
+                    polygonRef.current = new window.google.maps.Polygon({
+                        paths: HAKMANA_BOUNDARY_COORDS,
+                        strokeColor: "#ef4444", // Tailwind rose-500 equivalent red
+                        strokeOpacity: 0.8,
+                        strokeWeight: 3,
+                        fillColor: "#ef4444",
+                        fillOpacity: 0.1,
+                    });
+                }
+
+                // Toggle polygon visibility
+                if (polygonRef.current) {
+                    polygonRef.current.setMap(showBoundary ? mapInstance.current : null);
+                }
+
+                // Clear existing markers
+                markers.current.forEach(marker => marker.setMap(null));
+                markers.current = [];
+
+                // Add new markers
+                dogsWithCoords.forEach(d => {
+                    const marker = new window.google.maps.Marker({
+                        position: { lat: d.lat, lng: d.lng },
+                        map: mapInstance.current,
+                        title: d.dogId,
+                        animation: window.google.maps.Animation.DROP
+                    });
+                    
+                    const statusHTML = d.sterilized === 'Yes' ? '<span style="color:#059669; font-weight:bold;">✓ Sterilized</span>' : '<span style="color:#e11d48; font-weight:bold;">✗ Not Sterilized</span>';
+                    const vaxHTML = d.rabiesVaccinated === 'Yes' ? '<span style="color:#2563eb; font-weight:bold;">✓ Rabies Vax</span>' : '<span style="color:#64748b; font-weight:bold;">✗ No Vax</span>';
+                    
+                    const infoWindow = new window.google.maps.InfoWindow({
+                        content: `
+                            <div style="font-family: sans-serif; padding: 4px; max-width: 200px;">
+                                <strong style="font-size: 16px; color: #1e40af;">${d.dogId}</strong><br/>
+                                <span style="color: #475569; font-size: 13px;">${d.description} (${d.sex})</span><br/>
+                                <div style="margin-top: 6px; font-size: 13px;">Type: <b>${d.type}</b></div>
+                                <div style="margin-top: 4px; font-size: 12px; display: flex; flex-direction: column; gap: 2px;">
+                                    ${statusHTML}
+                                    ${vaxHTML}
+                                </div>
+                            </div>
+                        `
+                    });
+
+                    marker.addListener('click', () => {
+                        infoWindow.open({
+                            anchor: marker,
+                            map: mapInstance.current,
+                        });
+                    });
+
+                    markers.current.push(marker);
+                });
+            }, [dogsWithCoords, showBoundary]);
+
+            return (
+                <div className="space-y-6 animate-slide-in">
+                    <div className="bg-white p-6 rounded-2xl shadow-lg shadow-indigo-500/5 border border-slate-100 max-w-6xl mx-auto">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+                            <div className="flex items-center gap-4">
+                                <div className="bg-blue-50 p-3 rounded-xl">
+                                    <MapPin className="h-7 w-7 text-blue-600" />
+                                </div>
+                                <div>
+                                    <h2 className="text-2xl font-black text-slate-800">Animal Locations Map</h2>
+                                    <p className="text-slate-500 text-sm font-medium mt-1">Interactive Google Map of tracked dogs in Hakmana</p>
+                                </div>
+                            </div>
+
+                            <button
+                                onClick={() => setShowBoundary(!showBoundary)}
+                                className={`px-4 py-2 rounded-xl font-bold text-sm flex items-center gap-2 transition-all border ${showBoundary ? 'bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100' : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'}`}
+                            >
+                                <div className={`w-3 h-3 rounded-full ${showBoundary ? 'bg-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.6)]' : 'bg-slate-300'}`}></div>
+                                {showBoundary ? 'Hide Boundary' : 'Show Boundary'}
+                            </button>
+                        </div>
+                        
+                        <div className="w-full h-[600px] rounded-2xl border border-slate-200 shadow-inner mb-6 relative z-0 overflow-hidden" ref={mapRef}>
+                            {!window.google && <div className="absolute inset-0 flex items-center justify-center text-slate-500 bg-slate-50">Loading Google Maps...</div>}
+                        </div>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100">
+                                <h3 className="font-bold text-slate-800 mb-1 flex items-center gap-2"><MapPin className="h-4 w-4 text-indigo-500"/> Plotted on Map ({dogsWithCoords.length})</h3>
+                                <p className="text-xs text-slate-500 mb-4">Dogs with valid GPS coordinates in their profiles.</p>
+                                <div className="max-h-60 overflow-y-auto space-y-2.5 pr-2 no-scrollbar">
+                                    {dogsWithCoords.map(d => (
+                                        <div key={d.id} className="text-sm p-3 bg-white rounded-xl border border-slate-100 flex justify-between items-center cursor-pointer hover:border-indigo-300 hover:shadow-md transition-all group" onClick={() => { mapInstance.current && mapInstance.current.setZoom(16); mapInstance.current && mapInstance.current.panTo({ lat: d.lat, lng: d.lng }); }}>
+                                            <span className="font-bold text-slate-800 group-hover:text-indigo-600 transition-colors">{d.dogId} <span className="font-normal text-slate-500 ml-1">· {d.description}</span></span>
+                                            <span className="text-xs font-medium text-slate-400 bg-slate-50 px-2 py-1 rounded-md">{d.location}</span>
+                                        </div>
+                                    ))}
+                                    {dogsWithCoords.length === 0 && <p className="text-sm text-slate-400 p-4 text-center bg-white rounded-xl border border-slate-100">No dogs mapped yet.</p>}
+                                </div>
+                            </div>
+                            
+                            <div className="bg-slate-50/80 p-5 rounded-2xl border border-slate-100">
+                                <h3 className="font-bold text-slate-800 mb-1 flex items-center gap-2"><Search className="h-4 w-4 text-slate-400"/> External Links ({dogsWithoutCoords.length})</h3>
+                                <p className="text-xs text-slate-500 mb-4">Locations that couldn't be automatically mapped.</p>
+                                <div className="max-h-60 overflow-y-auto space-y-2.5 pr-2 no-scrollbar">
+                                    {dogsWithoutCoords.map(d => (
+                                        <a key={d.id} href={d.mapPin.startsWith('http') ? d.mapPin : `https://${d.mapPin}`} target="_blank" rel="noreferrer" 
+                                           className="block text-sm p-3 bg-white rounded-xl border border-slate-100 hover:border-blue-300 hover:text-blue-600 hover:shadow-md transition-all flex justify-between items-center group">
+                                            <span className="font-bold text-slate-800 group-hover:text-blue-600">{d.dogId} <span className="font-normal text-slate-500 ml-1">· {d.description}</span></span>
+                                            <div className="bg-blue-50 p-1.5 rounded-lg text-blue-500 group-hover:bg-blue-100 transition-colors"><MapPin className="h-4 w-4" /></div>
+                                        </a>
+                                    ))}
+                                    {dogsWithoutCoords.length === 0 && <p className="text-sm text-slate-400 p-4 text-center bg-white rounded-xl border border-slate-100">No external links pending.</p>}
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<HakmanaApp />);
+    </script>
+</body>
+</html>
