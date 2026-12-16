@@ -99,8 +99,8 @@
     </style>
 </head>
 <body class="bg-gray-100">
-<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 2.</div>
 
+<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 3.</div>
 
     <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 no-print">
         <div id="loader"></div>
@@ -1431,7 +1431,14 @@
                 ['Owner', 'Admin'].includes(actorRole)
                 && ROLES.includes(inviteRole)
                 && (inviteRole !== 'Owner' || actorRole === 'Owner');
-            return { ROLES, normalizeEmail, isValidEmail, toMillis, inviteState, canAcceptInvite, expiryFromDays, canManageMember, canInviteRole };
+            // Rules allow reading a member document only for active
+            // members, so a verified invitee with no membership yet gets
+            // permission-denied on their own member document. That denial,
+            // like a missing document, must proceed to invite acceptance,
+            // never straight to Access Pending.
+            const shouldAttemptInviteAcceptance = ({ memberExists, errorCode }) =>
+                memberExists === false || errorCode === 'permission-denied';
+            return { ROLES, normalizeEmail, isValidEmail, toMillis, inviteState, canAcceptInvite, expiryFromDays, canManageMember, canInviteRole, shouldAttemptInviteAcceptance };
         })();
         // INVITE_LOGIC_END
 
@@ -1501,21 +1508,43 @@
                 createdAt: serverTimestamp(),
                 acceptedInviteEmail: email,
             };
-            await runTransaction(db, async (transaction) => {
-                const freshInvite = await transaction.get(inviteDocRef(email));
-                const freshMember = await transaction.get(memberDocRef(user.uid));
-                if (freshMember.exists()) return;
-                if (!freshInvite.exists() || freshInvite.data().status !== 'pending') {
-                    throw new Error('Invite is no longer pending.');
-                }
-                transaction.set(memberDocRef(user.uid), memberProfile);
-                transaction.update(inviteDocRef(email), {
-                    status: 'accepted',
-                    acceptedBy: user.uid,
-                    acceptedAt: serverTimestamp(),
-                    updatedAt: serverTimestamp(),
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const freshInvite = await transaction.get(inviteDocRef(email));
+                    if (!freshInvite.exists() || freshInvite.data().status !== 'pending') {
+                        throw new Error('Invite is no longer pending.');
+                    }
+                    // No member document read here: rules deny that read to
+                    // non-members. Overwrite is still impossible, because
+                    // rules allow invitees create only, so set on an
+                    // existing member document is an update and is denied,
+                    // which also stops an accepted invite being reused.
+                    transaction.set(memberDocRef(user.uid), memberProfile);
+                    transaction.update(inviteDocRef(email), {
+                        status: 'accepted',
+                        acceptedBy: user.uid,
+                        acceptedAt: serverTimestamp(),
+                        updatedAt: serverTimestamp(),
+                    });
                 });
-            });
+            } catch (error) {
+                if (error && error.code === 'permission-denied') {
+                    // A membership may already exist, for example accepted
+                    // in another tab. Active members can read their own
+                    // document, so re-read before giving up.
+                    try {
+                        const existingSnap = await getDoc(memberDocRef(user.uid));
+                        if (existingSnap.exists()) return existingSnap.data();
+                    } catch (readError) { /* still not a member, fall through */ }
+                    showAccessPending(user, 'This invite could not be accepted. Ask the sanctuary Owner or Admin to check your membership.');
+                    return null;
+                }
+                if (error && error.message === 'Invite is no longer pending.') {
+                    showAccessPending(user, 'This invite is no longer pending. Ask the sanctuary Owner or Admin to check your membership.');
+                    return null;
+                }
+                throw error;
+            }
             const memberSnap = await getDoc(memberDocRef(user.uid));
             return memberSnap.exists() ? memberSnap.data() : { ...memberProfile, createdAt: null };
         }
@@ -1844,8 +1873,18 @@
                     return;
                 }
                 try {
-                    const memberSnap = await getDoc(doc(db, 'organisations', ORG_ID, 'members', user.uid));
-                    if (!memberSnap.exists()) {
+                    let memberSnap = null;
+                    try {
+                        memberSnap = await getDoc(doc(db, 'organisations', ORG_ID, 'members', user.uid));
+                    } catch (memberError) {
+                        // Non-members are denied this read by rules. That is
+                        // the normal invitee state, so fall through to
+                        // invite acceptance instead of Access Pending.
+                        if (!InviteLogic.shouldAttemptInviteAcceptance({ memberExists: null, errorCode: memberError && memberError.code })) {
+                            throw memberError;
+                        }
+                    }
+                    if (!memberSnap || !memberSnap.exists()) {
                         const acceptedMember = await attemptInviteAcceptance(user);
                         if (!acceptedMember) return;
                         currentMember = acceptedMember;
