@@ -99,7 +99,7 @@
     </style>
 </head>
 <body class="bg-gray-100">
-<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 5.</div>
+<div id="test-banner" style="position:sticky;top:0;z-index:9999;background:#b45309;color:#fff;text-align:center;padding:8px 12px;font-weight:700;font-size:14px;">TEST VERSION, do not enter real care records until Charuka says go live. Build 2026-12-17 test 6.</div>
 
     <div id="loading-overlay" class="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4 no-print">
         <div id="loader"></div>
@@ -308,8 +308,8 @@
                     || (!type && (imageExt || ext === 'pdf' || ext === 'txt'))) return { ok: true };
                 return { ok: false, reason: 'Only image, PDF or plain text files are allowed. Word and Excel files cannot be uploaded here.' };
             };
-            const EXPORT_SHEETS = ['animals','ownerDetails','carePlanItems','careEvents','records','stock','stockHistory','donations','costs','programs','vehicles','outbreaks','hr','careTemplates','handoverNotes','stockAdjustments','settings','members','invites','README'];
-            const IMPORT_SHEETS = ['animals','ownerDetails','carePlanItems','careEvents','records','stock','stockHistory','donations','costs','programs','vehicles','outbreaks','hr','careTemplates','handoverNotes','stockAdjustments','settings'];
+            const EXPORT_SHEETS = ['animals','rescueAdmissions','ownerDetails','carePlanItems','careEvents','records','stock','stockHistory','donations','costs','programs','vehicles','outbreaks','hr','careTemplates','handoverNotes','stockAdjustments','settings','members','invites','README'];
+            const IMPORT_SHEETS = ['animals','rescueAdmissions','ownerDetails','carePlanItems','careEvents','records','stock','stockHistory','donations','costs','programs','vehicles','outbreaks','hr','careTemplates','handoverNotes','stockAdjustments','settings'];
             // Discharge owner personal details live only in
             // animals/{id}/private/ownerDetails, Owner and Admin only.
             // The animal document keeps destination, date and notes.
@@ -347,8 +347,8 @@
             // stock, animal and care event links. Small chunks keep a
             // batch inside the rules access budget and make a failed
             // chunk resumable without redoing committed chunks.
-            const IMPORT_DEPENDENCY_ORDER = ['animals','ownerDetails','stock','carePlanItems','careEvents','stockHistory','stockAdjustments','careTemplates','handoverNotes','donations','costs','programs','vehicles','outbreaks','hr','settings'];
-            const IMPORT_CHUNK_LIMITS = { carePlanItems: 5, careEvents: 5, stockHistory: 4, stockAdjustments: 4, ownerDetails: 5 };
+            const IMPORT_DEPENDENCY_ORDER = ['animals','rescueAdmissions','ownerDetails','stock','carePlanItems','careEvents','stockHistory','stockAdjustments','careTemplates','handoverNotes','donations','costs','programs','vehicles','outbreaks','hr','settings'];
+            const IMPORT_CHUNK_LIMITS = { rescueAdmissions: 5, carePlanItems: 5, careEvents: 5, stockHistory: 4, stockAdjustments: 4, ownerDetails: 5 };
             const IMPORT_DEFAULT_CHUNK_LIMIT = 10;
             const importChunkLimit = (sheet) => IMPORT_CHUNK_LIMITS[sheet] || IMPORT_DEFAULT_CHUNK_LIMIT;
             const importOperationRank = (op) => {
@@ -653,6 +653,222 @@
                 clearReadyFields, canChangeLocation, buildUpdate };
         })();
         // READY_LOGIC_END
+
+        // RESCUE_LOGIC_START
+        const RescueLogic = (() => {
+            const START_DATE = '2026-12-17';
+            const ADMIT_ROLES = ['Owner', 'Admin', 'Vet'];
+            const VOID_ROLES = ['Owner', 'Admin'];
+            const LOCATIONS = ['Sanctuary', 'Hospitalized', 'OPD', 'Isolation Area'];
+            const CONDITIONS = ['Critical', 'Stable', 'Recovering', 'Unknown'];
+            const GENDERS = ['Male', 'Female', 'Unknown'];
+            const TYPES = ['Domestic', 'Farm', 'Wild'];
+            const clean = (v) => String(v ?? '').trim().replace(/\s+/g, ' ');
+            const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))
+                && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
+                && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
+            const canAdmit = (role) => ADMIT_ROLES.includes(role);
+            const canVoid = (role) => VOID_ROLES.includes(role);
+            const idempotencyKey = (sourceDocId, admissionDate) =>
+                `rescue-2f068|${clean(sourceDocId)}|${clean(admissionDate)}`;
+            const normalize = (input = {}) => ({
+                sourceDocId: clean(input.sourceDocId),
+                rescueId: clean(input.rescueId),
+                rescueDate: clean(input.rescueDate),
+                sanctuaryAdmissionDate: clean(input.sanctuaryAdmissionDate),
+                name: clean(input.name),
+                species: clean(input.species),
+                breed: clean(input.breed),
+                type: clean(input.type) || 'Domestic',
+                gender: clean(input.gender) || 'Unknown',
+                approxAge: clean(input.approxAge),
+                intakeCategory: clean(input.intakeCategory),
+                initialCondition: clean(input.initialCondition) || 'Unknown',
+                clinicOutcome: clean(input.clinicOutcome),
+                notes: clean(input.notes),
+                photoName: clean(input.photoName),
+                location: clean(input.location) || 'Sanctuary',
+                code: clean(input.code),
+            });
+            const validate = (raw, todayKey) => {
+                const input = normalize(raw);
+                const errors = [];
+                if (!input.sourceDocId) errors.push('Rescue document ID is required. Copy it from Rescue, do not invent it.');
+                if (input.sourceDocId.includes('/')) errors.push('Rescue document ID cannot contain a slash.');
+                if (input.sourceDocId.length > 200) errors.push('Rescue document ID is too long.');
+                if (!input.species) errors.push('Species is required.');
+                if (!isDate(input.rescueDate)) errors.push('Rescue date must be a valid date.');
+                if (!isDate(input.sanctuaryAdmissionDate)) errors.push('Sanctuary admission date must be a valid date.');
+                if (isDate(input.sanctuaryAdmissionDate) && input.sanctuaryAdmissionDate < START_DATE) {
+                    errors.push(`Sanctuary admission date must be ${START_DATE} or later. Old Rescue records are not backfilled.`);
+                }
+                if (isDate(input.sanctuaryAdmissionDate) && todayKey && input.sanctuaryAdmissionDate > todayKey) {
+                    errors.push('Sanctuary admission date cannot be in the future.');
+                }
+                if (isDate(input.rescueDate) && isDate(input.sanctuaryAdmissionDate)
+                    && input.rescueDate > input.sanctuaryAdmissionDate) {
+                    errors.push('Rescue date cannot be after sanctuary admission date.');
+                }
+                if (!GENDERS.includes(input.gender)) errors.push('Gender must be Male, Female or Unknown.');
+                if (!TYPES.includes(input.type)) errors.push('Animal type must be Domestic, Farm or Wild.');
+                if (!LOCATIONS.includes(input.location)) errors.push('Location must be Sanctuary, Hospitalized, OPD or Isolation Area.');
+                if (!CONDITIONS.includes(input.initialCondition)) errors.push('Initial condition is not recognised.');
+                if (!input.intakeCategory) errors.push('Intake category is required.');
+                for (const [field, label, max] of [
+                    ['rescueId', 'Rescue ID', 100], ['name', 'Name', 120],
+                    ['species', 'Species', 80], ['breed', 'Breed', 80],
+                    ['approxAge', 'Approx age', 60], ['intakeCategory', 'Intake category', 100],
+                    ['clinicOutcome', 'Clinic outcome', 500], ['notes', 'Notes', 2000],
+                    ['photoName', 'Photo name', 200], ['code', 'Appointment number', 80],
+                ]) {
+                    if (input[field].length > max) errors.push(`${label} is too long.`);
+                }
+                return { input, errors };
+            };
+            const sourceOf = (animal) => animal?.rescueSource || {};
+            const duplicateCheck = (animals, raw) => {
+                const input = normalize(raw);
+                const key = idempotencyKey(input.sourceDocId, input.sanctuaryAdmissionDate);
+                const exact = [], warnings = [];
+                for (const animal of animals || []) {
+                    const src = sourceOf(animal);
+                    const animalKey = animal.rescueAdmissionKey || src.idempotencyKey || '';
+                    const animalSource = animal.rescueSourceDocId || src.sourceDocId || '';
+                    const animalRescueId = animal.rescueId || src.rescueId || '';
+                    if (animalKey && animalKey === key) exact.push(animal);
+                    else if (animalSource && animalSource === input.sourceDocId) {
+                        warnings.push({ animal, reason: 'Same Rescue document ID already admitted on a different sanctuary admission date.' });
+                    } else if (input.rescueId && animalRescueId
+                        && animalRescueId.toLowerCase() === input.rescueId.toLowerCase()) {
+                        warnings.push({ animal, reason: 'Same Rescue ID already exists. Rescue ID may be duplicated, check this is a different animal or a new moving.' });
+                    }
+                    if (input.code && animal.status !== 'deleted'
+                        && clean(animal.code).toLowerCase() === input.code.toLowerCase()) {
+                        exact.push(animal);
+                        warnings.push({ animal, reason: 'Appointment number is already used.' });
+                    }
+                }
+                return { key, exact, warnings };
+            };
+            const displayName = (input) => input.name
+                || (input.rescueId ? `Rescue ${input.rescueId}` : `Rescue ${input.sourceDocId.slice(0, 12)}`);
+            const numericAge = (approxAge) => {
+                const match = String(approxAge || '').match(/\d+(?:\.\d+)?/);
+                return match ? Number(match[0]) : '';
+            };
+            const buildAnimal = (raw, actor = {}, timestampValue = null, pictureUrl = '', indexId = '') => {
+                const input = normalize(raw);
+                const key = idempotencyKey(input.sourceDocId, input.sanctuaryAdmissionDate);
+                const name = displayName(input);
+                const reasonParts = [
+                    `Admitted from Rescue. Intake category: ${input.intakeCategory}.`,
+                    input.clinicOutcome ? `Clinic outcome: ${input.clinicOutcome}.` : '',
+                    input.notes,
+                ].filter(Boolean);
+                return {
+                    name,
+                    code: input.code,
+                    microchipNo: '', serialNo: '', clientName: '', clientContact: '',
+                    type: input.type, species: input.species, breed: input.breed,
+                    sex: input.gender, age: numericAge(input.approxAge), approxAge: input.approxAge,
+                    markings: '', location: input.location, picture: pictureUrl || '',
+                    caseNumber: `RESCUE-${input.sanctuaryAdmissionDate}-${input.sourceDocId.slice(0, 12)}`,
+                    rescueSourceDocId: input.sourceDocId,
+                    rescueId: input.rescueId,
+                    rescueAdmissionKey: key, rescueAdmissionIndexId: indexId,
+                    rescueSource: {
+                        system: 'Rescue', project: 'rescue-2f068',
+                        sourceDocId: input.sourceDocId, rescueId: input.rescueId,
+                        rescueDate: input.rescueDate,
+                        sanctuaryAdmissionDate: input.sanctuaryAdmissionDate,
+                        intakeCategory: input.intakeCategory,
+                        initialCondition: input.initialCondition,
+                        clinicOutcome: input.clinicOutcome,
+                        notes: input.notes, photoName: input.photoName,
+                        idempotencyKey: key, status: 'admitted',
+                        admittedBy: actor.id || '', admittedByName: actor.name || '',
+                        admittedAt: timestampValue,
+                    },
+                    admissionContext: {
+                        sanctuaryAdmissionDate: input.sanctuaryAdmissionDate,
+                        hospitalAdmissionDate: input.location === 'Hospitalized' ? input.sanctuaryAdmissionDate : '',
+                        condition: input.initialCondition,
+                        reason: reasonParts.join(' '),
+                    },
+                    medical: {
+                        medications: '', weight: '', diet: '',
+                        initialVetNote: input.clinicOutcome || '',
+                    },
+                    screening: { amputee: 'No', paralysis: 'No', ticks: 'None', castrated: 'No' },
+                    vaccination: {
+                        rabiesDate: '', rabiesGiven: false,
+                        parvoDate: '', parvoGiven: false,
+                        dhlDate: '', dhlGiven: false,
+                    },
+                    behavior: { friendliness: 'Friendly', vocalization: 'Quiet', temperament: 'Calm', notes: '' },
+                    dischargePlan: { dischargeDate: '', destination: '', notes: '' },
+                    records: [], followUps: [],
+                    readyToRehome: false, readyToRehomeAt: null,
+                    readyToRehomeBy: actor.id || '', readyToRehomeByName: actor.name || '',
+                    vetConfirmed: false, vetConfirmedAt: null,
+                    vetConfirmedBy: actor.id || '', vetConfirmedByName: actor.name || '',
+                    activityLog: [{
+                        id: `log_rescue_admission_${input.sanctuaryAdmissionDate}`,
+                        date: input.sanctuaryAdmissionDate,
+                        type: 'Admission',
+                        details: `Admitted from Rescue. Rescue document ${input.sourceDocId}${input.rescueId ? `, Rescue ID ${input.rescueId}` : ''}, rescue date ${input.rescueDate}, intake ${input.intakeCategory}, condition ${input.initialCondition}.`,
+                        attachment: null, by: actor.id || '', byName: actor.name || '',
+                    }],
+                };
+            };
+            const buildIndex = (raw, animalId, actor = {}, timestampValue = null) => {
+                const input = normalize(raw);
+                return {
+                    idempotencyKey: idempotencyKey(input.sourceDocId, input.sanctuaryAdmissionDate),
+                    sourceSystem: 'Rescue', sourceProject: 'rescue-2f068',
+                    sourceDocId: input.sourceDocId, rescueId: input.rescueId,
+                    rescueDate: input.rescueDate,
+                    sanctuaryAdmissionDate: input.sanctuaryAdmissionDate,
+                    animalId, animalName: displayName(input),
+                    status: 'admitted',
+                    createdBy: actor.id || '', createdByName: actor.name || '',
+                    createdAt: timestampValue,
+                };
+            };
+            const buildAdmissionEvent = (raw, animalId, actor = {}, timestampValue = null, pictureUrl = '') => {
+                const input = normalize(raw);
+                return {
+                    animalId, planItemId: '', stockItemId: '', stockQuantity: 0,
+                    type: 'Note', title: 'Admitted from Rescue', status: 'Done',
+                    activityDate: input.sanctuaryAdmissionDate, activityTime: '00:00',
+                    activityAt: `${input.sanctuaryAdmissionDate}T00:00`,
+                    note: `Rescue document ${input.sourceDocId}${input.rescueId ? `, Rescue ID ${input.rescueId}` : ''}. Rescue date ${input.rescueDate}. Intake ${input.intakeCategory}. Condition ${input.initialCondition}.${input.clinicOutcome ? ` Clinic outcome: ${input.clinicOutcome}.` : ''}${input.notes ? ` ${input.notes}` : ''}`,
+                    photoUrl: pictureUrl || '',
+                    createdBy: actor.id || '', createdByName: actor.name || '',
+                    doneBy: actor.id || '', doneByName: actor.name || '',
+                    createdAt: timestampValue, enteredAt: timestampValue,
+                };
+            };
+            const voidFields = (animal, reason, actor = {}, timestampValue = null, todayKey = '') => ({
+                status: 'deleted', location: 'Deleted',
+                rescueAdmissionVoid: {
+                    reason: clean(reason), voidedBy: actor.id || '',
+                    voidedByName: actor.name || '', voidedAt: timestampValue,
+                    voidedDate: todayKey,
+                },
+                rescueSource: {
+                    ...(animal?.rescueSource || {}), status: 'voided',
+                    voidReason: clean(reason), voidedBy: actor.id || '',
+                    voidedByName: actor.name || '', voidedAt: timestampValue,
+                },
+            });
+            return { START_DATE, ADMIT_ROLES, VOID_ROLES, LOCATIONS, CONDITIONS,
+                GENDERS, TYPES, clean, isDate, canAdmit, canVoid,
+                idempotencyKey, normalize, validate, duplicateCheck,
+                displayName, numericAge, buildAnimal, buildIndex,
+                buildAdmissionEvent, voidFields };
+        })();
+        // RESCUE_LOGIC_END
 
         function canEditModule(moduleId) { return isLegacyMode() || GapFixLogic.canEditModule(currentRole, moduleId); }
         function canViewFinance() { return isLegacyMode() || GapFixLogic.canViewFinance(currentRole); }
@@ -4577,7 +4793,7 @@
                             </select>
                         </div>
                         <div class="flex gap-4">
-                            ${hasRole(['Owner','Admin','Vet']) ? '<button onclick="window.openAddEditAnimalModal()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Admit Animal</button>' : '<span class="text-sm text-gray-500">Admit Animal is Vet, Admin and Owner only.</span>'}
+                            ${hasRole(['Owner','Admin','Vet']) ? '<button onclick="window.openAddEditAnimalModal()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Admit Animal</button><button onclick="window.openRescueAdmissionModal()" class="bg-orange-500 hover:bg-orange-600 text-white font-bold py-2 px-4 rounded-lg">Admit from Rescue</button>' : '<span class="text-sm text-gray-500">Admit Animal and Admit from Rescue are Vet, Admin and Owner only.</span>'}
                         </div>
                     </div>
                      <div id="animal-summary-bar" class="mt-4 text-sm font-semibold text-gray-700"></div>
@@ -4596,8 +4812,8 @@
             
             const filteredAnimals = animals.filter(animal => {
                 const searchMatch = GapFixLogic.moduleSearchMatch(
-                    { ...animal, hospital: animal.hospitalization?.hospitalName || '', condition: animal.admissionContext?.condition || '', ready: ReadyLogic.isReadyCandidate(animal) ? 'ready to rehome' : '' },
-                    searchTerm, ['name','code','microchipNo','serialNo','species','breed','sex','age','location','hospital','condition','caseNumber','ready']);
+                    { ...animal, hospital: animal.hospitalization?.hospitalName || '', condition: animal.admissionContext?.condition || '', ready: ReadyLogic.isReadyCandidate(animal) ? 'ready to rehome' : '', rescue: animal.rescueSource ? `rescue ${animal.rescueSourceDocId || ''} ${animal.rescueId || ''}` : '' },
+                    searchTerm, ['name','code','microchipNo','serialNo','species','breed','sex','age','location','hospital','condition','caseNumber','ready','rescue','rescueSourceDocId','rescueId']);
                 const typeMatch = (typeFilter === 'All') || (animal.type === typeFilter);
 
                 if (locationFilter === 'Deleted') {
@@ -4638,6 +4854,7 @@
                     <p class="text-xs text-gray-400 font-mono mb-1">${esc(animal.code)}</p>
                     <p class="text-xs text-gray-500">${esc(animal.caseNumber)}</p>
                     <span class="mt-2 px-2 py-1 text-xs font-semibold rounded-full ${getStatusColor(animal.location)}">${esc(animal.location)}</span>
+                    ${animal.rescueSource ? `<span class="mt-2 px-2 py-1 text-xs font-bold rounded-full bg-orange-100 text-orange-800">From Rescue${animal.rescueId ? ` ${esc(animal.rescueId)}` : ''}</span>` : ''}
                     ${ReadyLogic.isReadyCandidate(animal) ? `<span class="mt-2 px-2 py-1 text-xs font-bold rounded-full bg-emerald-100 text-emerald-800">Ready to Rehome${ReadyLogic.isVetConfirmed(animal) ? ', vet confirmed' : ''}</span>` : ''}
                 `;
                 card.addEventListener('click', () => window.openAnimalModal(animal.id));
@@ -4742,6 +4959,25 @@
                             ${deceasedInfo}
                         </div>
                     </div>
+                    ${animal.rescueSource ? `<div class="border rounded-lg p-4 mt-5 text-sm bg-orange-50 border-orange-200">
+                        <div class="flex flex-wrap justify-between items-center gap-3">
+                            <div>
+                                <h3 class="font-bold">Admitted from Rescue</h3>
+                                ${renderDetail('Rescue document ID', animal.rescueSource.sourceDocId || animal.rescueSourceDocId)}
+                                ${renderDetail('Rescue ID', animal.rescueSource.rescueId || animal.rescueId)}
+                                ${renderDetail('Rescue date', animal.rescueSource.rescueDate)}
+                                ${renderDetail('Sanctuary admission', animal.rescueSource.sanctuaryAdmissionDate)}
+                                ${renderDetail('Intake category', animal.rescueSource.intakeCategory)}
+                                ${renderDetail('Initial condition', animal.rescueSource.initialCondition)}
+                                ${renderDetail('Clinic outcome', animal.rescueSource.clinicOutcome)}
+                                ${renderDetail('Photo name', animal.rescueSource.photoName)}
+                                ${renderDetail('Admitted by', animal.rescueSource.admittedByName)}
+                                ${animal.rescueAdmissionVoid ? renderDetail('Void reason', animal.rescueAdmissionVoid.reason) : ''}
+                            </div>
+                            ${hasRole(['Owner','Admin']) && !ReadyLogic.isTerminal(animal) ? `<button onclick="window.openVoidRescueAdmission(${inlineArg(animal.id)})" class="care-btn bg-white border border-red-600 text-red-700 px-3 rounded text-sm no-print">Void Rescue admission</button>` : ''}
+                        </div>
+                        <p class="text-xs text-gray-600 mt-2">Manual Sanctuary entry for a new moving only. Rescue and Sanctuary stay separate, no anonymous write into Sanctuary.</p>
+                    </div>` : ''}
                     <div class="border rounded-lg p-4 mt-5 text-sm ${ReadyLogic.isReadyCandidate(animal) ? 'bg-emerald-50 border-emerald-200' : 'bg-gray-50'}">
                         <div class="flex flex-wrap justify-between items-center gap-3">
                             <div>
@@ -5276,6 +5512,242 @@
             } finally {
                 saveBtn.disabled = false;
                 saveBtn.innerHTML = originalBtnContent;
+            }
+        });
+
+
+        // Admit from Rescue, manual Sanctuary-side form only. Rescue
+        // stays in its separate Firebase project. Nothing here reads
+        // Rescue, writes to Rescue, or accepts an anonymous write.
+        // A Vet, Admin or Owner copies the moving details into
+        // Sanctuary. New movings only, admission date 2026-12-17 or
+        // later, no backfill. The deterministic rescueAdmissions
+        // index, animal, timeline admission event and audit entry
+        // save in one transaction.
+        async function rescueAdmissionIds(key) {
+            const bytes = new TextEncoder().encode(key);
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            const hex = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+            return { indexId: `rescue_${hex}`, animalId: `rescue_${hex.slice(0, 32)}` };
+        }
+        window.openRescueAdmissionModal = () => {
+            if (!requireRole(['Owner','Admin','Vet'], 'admit animals from Rescue')) return;
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-gray-800">Admit from Rescue</h2>`;
+            modalBody.innerHTML = `
+                <form id="rescueAdmissionForm" class="space-y-4 text-sm">
+                    <div class="bg-orange-50 border border-orange-200 rounded-lg p-3">
+                        <p class="font-bold">New movings only, from 17 December 2026.</p>
+                        <p>Copy details from Rescue into Sanctuary. Do not backfill old Rescue records. Rescue ID may be duplicated, so the Rescue document ID plus sanctuary admission date is the duplicate key.</p>
+                    </div>
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Rescue source</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div><label class="font-semibold">Rescue document ID *</label><input name="sourceDocId" required class="w-full p-2 border rounded mt-1" placeholder="Copy exact document ID from Rescue"></div>
+                            <div><label class="font-semibold">Rescue ID</label><input name="rescueId" class="w-full p-2 border rounded mt-1" placeholder="May be duplicated"></div>
+                            <div><label class="font-semibold">Rescue date *</label><input type="date" name="rescueDate" required class="w-full p-2 border rounded mt-1" value="${esc(today())}"></div>
+                            <div><label class="font-semibold">Sanctuary admission date *</label><input type="date" name="sanctuaryAdmissionDate" required min="${RescueLogic.START_DATE}" max="${esc(today())}" class="w-full p-2 border rounded mt-1" value="${esc(today())}"></div>
+                            <div><label class="font-semibold">Intake category *</label><select name="intakeCategory" class="w-full p-2 border rounded mt-1">
+                                ${['Injured','Sick','Abandoned','Orphaned','Cruelty or neglect','Stray','Surrendered','Transfer','Other'].map(x => `<option>${x}</option>`).join('')}
+                            </select></div>
+                            <div><label class="font-semibold">Initial condition *</label><select name="initialCondition" class="w-full p-2 border rounded mt-1">
+                                ${RescueLogic.CONDITIONS.map(x => `<option ${x === 'Stable' ? 'selected' : ''}>${x}</option>`).join('')}
+                            </select></div>
+                            <div class="md:col-span-2"><label class="font-semibold">Clinic outcome</label><textarea name="clinicOutcome" class="w-full p-2 border rounded mt-1" placeholder="Clinic, treatment outcome, discharge advice"></textarea></div>
+                            <div class="md:col-span-2"><label class="font-semibold">Notes</label><textarea name="notes" class="w-full p-2 border rounded mt-1"></textarea></div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="border p-4 rounded-lg"><legend class="font-bold px-2">Animal</legend>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            <div><label class="font-semibold">Name</label><input name="name" class="w-full p-2 border rounded mt-1" placeholder="Leave blank if not named yet"></div>
+                            <div><label class="font-semibold">Appointment No</label><input name="code" class="w-full p-2 border rounded mt-1"></div>
+                            <div><label class="font-semibold">Species *</label><input name="species" required class="w-full p-2 border rounded mt-1" placeholder="Dog, Cat"></div>
+                            <div><label class="font-semibold">Breed</label><input name="breed" class="w-full p-2 border rounded mt-1"></div>
+                            <div><label class="font-semibold">Animal type</label><select name="type" class="w-full p-2 border rounded mt-1">${RescueLogic.TYPES.map(x => `<option>${x}</option>`).join('')}</select></div>
+                            <div><label class="font-semibold">Gender</label><select name="gender" class="w-full p-2 border rounded mt-1">${RescueLogic.GENDERS.map(x => `<option ${x === 'Unknown' ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+                            <div><label class="font-semibold">Approx age</label><input name="approxAge" class="w-full p-2 border rounded mt-1" placeholder="6 months, 2 years"></div>
+                            <div><label class="font-semibold">Location now</label><select name="location" class="w-full p-2 border rounded mt-1">${RescueLogic.LOCATIONS.map(x => `<option>${x}</option>`).join('')}</select></div>
+                            <div><label class="font-semibold">Photo name</label><input name="photoName" class="w-full p-2 border rounded mt-1" placeholder="Original photo file name, if known"></div>
+                            <div><label class="font-semibold">Photo upload</label><input type="file" name="photoFile" accept="image/*" class="w-full p-1 border rounded mt-1 text-xs"><p class="text-xs text-gray-500">Image up to 4 MB. Upload a copy here, do not rely on a Rescue link.</p></div>
+                        </div>
+                    </fieldset>
+                    <div id="rescue-duplicate-warning" class="hidden bg-yellow-50 border border-yellow-300 rounded-lg p-3"></div>
+                    <label id="rescue-duplicate-confirm-wrap" class="hidden flex items-start gap-2">
+                        <input type="checkbox" name="duplicateConfirmed" class="h-4 w-4 mt-1">
+                        <span>I checked the duplicate warning. This is a different animal or a genuine new moving.</span>
+                    </label>
+                    <div class="flex justify-between items-center">
+                        <button type="button" onclick="window.closeAppModal()" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
+                        <button type="button" id="saveRescueAdmissionBtn" onclick="window.saveRescueAdmission()" class="bg-orange-500 text-white px-4 py-2 rounded hover:bg-orange-600">Admit to Sanctuary</button>
+                    </div>
+                </form>`;
+            modal.classList.add('show');
+        };
+
+        window.saveRescueAdmission = guardedHandler('save-rescue-admission', async () => {
+            if (!requireRole(['Owner','Admin','Vet'], 'admit animals from Rescue')) return;
+            const form = document.getElementById('rescueAdmissionForm');
+            const saveBtn = document.getElementById('saveRescueAdmissionBtn');
+            if (!form || !saveBtn) return;
+            const originalBtnContent = saveBtn.innerHTML;
+            saveBtn.disabled = true;
+            saveBtn.innerHTML = 'Saving...';
+            let uploadedPhoto = false;
+            let profileWritten = false;
+            try {
+                const raw = {};
+                new FormData(form).forEach((value, key) => {
+                    if (key !== 'photoFile' && key !== 'duplicateConfirmed') raw[key] = value;
+                });
+                const { input, errors } = RescueLogic.validate(raw, today());
+                if (errors.length) throw new Error(`${errors.join(' ')} Nothing was saved yet.`);
+                const duplicate = RescueLogic.duplicateCheck(animals, input);
+                if (duplicate.exact.length) {
+                    throw new Error(`Duplicate blocked. ${duplicate.exact.map(a => a.name || a.id).join(', ')} already uses this Rescue document and admission date, or this appointment number. Nothing was saved.`);
+                }
+                if (duplicate.warnings.length
+                    && !form.querySelector('[name="duplicateConfirmed"]')?.checked) {
+                    const warningBox = document.getElementById('rescue-duplicate-warning');
+                    const confirmWrap = document.getElementById('rescue-duplicate-confirm-wrap');
+                    if (warningBox) {
+                        warningBox.innerHTML = `<p class="font-bold">Duplicate warning, check before saving</p><ul class="list-disc ml-5">${duplicate.warnings.map(w => `<li>${esc(w.reason)} Existing: ${esc(w.animal.name || w.animal.id)}${w.animal.rescueId ? `, Rescue ID ${esc(w.animal.rescueId)}` : ''}.</li>`).join('')}</ul>`;
+                        warningBox.classList.remove('hidden');
+                    }
+                    if (confirmWrap) confirmWrap.classList.remove('hidden');
+                    throw new Error('Duplicate warning shown. Check it, tick the confirmation only if this is a different animal or genuine new moving, then save again. Nothing was saved yet.');
+                }
+                const photoFile = form.querySelector('[name="photoFile"]')?.files?.[0];
+                if (photoFile && !GapFixLogic.validateUpload(photoFile, 'image').ok) {
+                    throw new Error('Photo must be an image up to 4 MB. Nothing was saved yet.');
+                }
+                if (photoFile && !input.photoName) input.photoName = photoFile.name;
+                const { indexId, animalId } = await rescueAdmissionIds(duplicate.key);
+                const indexRef = dataDoc('rescueAdmissions', indexId);
+                const animalRef = dataDoc('animals', animalId);
+                const [indexSnap, animalSnap] = await Promise.all([getDoc(indexRef), getDoc(animalRef)]);
+                if (indexSnap.exists() || animalSnap.exists()) {
+                    throw new Error('Duplicate blocked. This Rescue document and sanctuary admission date was already admitted. Nothing was saved.');
+                }
+                let pictureUrl = '';
+                if (photoFile) {
+                    saveBtn.innerHTML = 'Uploading photo...';
+                    const base64 = await fileToBase64(photoFile);
+                    const ext = (photoFile.name.split('.').pop() || 'jpg').replace(/[^A-Za-z0-9]/g, '') || 'jpg';
+                    pictureUrl = await uploadFile(base64, `animals/${animalId}/profile.${ext}`, photoFile.type);
+                    uploadedPhoto = true;
+                }
+                saveBtn.innerHTML = 'Saving admission...';
+                const actor = { id: userId, name: currentMember?.name || '' };
+                await runTransaction(db, async (transaction) => {
+                    const [freshIndex, freshAnimal] = await Promise.all([
+                        transaction.get(indexRef), transaction.get(animalRef),
+                    ]);
+                    if (freshIndex.exists() || freshAnimal.exists()) {
+                        throw new Error('Duplicate blocked. This Rescue document and sanctuary admission date was already admitted. Nothing was saved.');
+                    }
+                    transaction.set(animalRef,
+                        RescueLogic.buildAnimal(input, actor, serverTimestamp(), pictureUrl, indexId));
+                    transaction.set(indexRef,
+                        RescueLogic.buildIndex(input, animalId, actor, serverTimestamp()));
+                    transaction.set(doc(careEventCollection(animalId), `admission_${animalId}`),
+                        RescueLogic.buildAdmissionEvent(input, animalId, actor, serverTimestamp(), pictureUrl));
+                    auditInTransaction(transaction, 'animal.rescue_admit', 'animals', animalId,
+                        `Admitted from Rescue: ${RescueLogic.displayName(input)}, Rescue document ${input.sourceDocId}`);
+                });
+                profileWritten = true;
+                invalidateCareCache(animalId);
+                closeAppModal();
+                showAppAlert('Admitted from Rescue',
+                    `${RescueLogic.displayName(input)} was admitted to Sanctuary. Timeline admission entry and audit log saved.`,
+                    { replaceForm: true });
+            } catch (error) {
+                console.error('Error admitting from Rescue:', error);
+                if (profileWritten) {
+                    showAppAlert('Saved With Warning', 'The Rescue admission was saved. Refresh and open the animal profile to check it. Do not admit again.', { replaceForm: true });
+                } else if (uploadedPhoto) {
+                    showAppAlert('Save Not Completed', `${error.message || 'Save failed.'} Photo was uploaded but the animal was not saved. Your form entries are still here. Fix the problem and save this same form again.`);
+                } else {
+                    showAppAlert('Save Failed', error.message || 'Save failed. Your form entries are still here.');
+                }
+            } finally {
+                saveBtn.disabled = false;
+                saveBtn.innerHTML = originalBtnContent;
+            }
+        });
+
+        window.openVoidRescueAdmission = (animalId) => {
+            if (!requireRole(['Owner','Admin'], 'void Rescue admissions')) return;
+            const animal = animals.find(a => a.id === animalId);
+            if (!animal?.rescueSource) return showAppAlert('Not a Rescue admission', 'This animal has no Rescue source record.');
+            modalHeader.innerHTML = `<h2 class="text-2xl font-bold text-red-600">Void Rescue Admission</h2>`;
+            modalBody.innerHTML = `
+                <form id="voidRescueAdmissionForm" class="space-y-4 text-sm">
+                    <p>Archive <strong>${esc(animal.name)}</strong> as a void Rescue admission. The animal, timeline and audit history stay. This does not delete anything and does not change Rescue.</p>
+                    <div><label class="font-semibold">Void reason *</label>
+                    <textarea name="voidReason" required class="w-full p-2 border rounded mt-1" placeholder="Wrong animal, duplicate entry, entered in error"></textarea></div>
+                    <div class="flex justify-between">
+                        <button type="button" onclick="window.openAnimalModal(${inlineArg(animalId)})" class="bg-gray-500 text-white px-4 py-2 rounded">Cancel</button>
+                        <button type="button" onclick="window.voidRescueAdmission(${inlineArg(animalId)})" class="bg-red-600 text-white px-4 py-2 rounded">Void admission</button>
+                    </div>
+                </form>`;
+            modal.classList.add('show');
+        };
+
+        window.voidRescueAdmission = guardedHandler((animalId) => `void-rescue:${animalId}`, async (animalId) => {
+            if (!requireRole(['Owner','Admin'], 'void Rescue admissions')) return;
+            const reason = document.querySelector('#voidRescueAdmissionForm [name="voidReason"]')?.value?.trim() || '';
+            if (!reason) return showAppAlert('Reason required', 'Enter why this Rescue admission is being voided. Nothing was saved.');
+            try {
+                const localAnimal = animals.find(a => a.id === animalId);
+                const key = localAnimal?.rescueAdmissionKey || localAnimal?.rescueSource?.idempotencyKey || '';
+                if (!key) throw new Error('Rescue admission key is missing. Refresh and try again.');
+                const { indexId } = await rescueAdmissionIds(key);
+                const animalRef = dataDoc('animals', animalId);
+                await runTransaction(db, async (transaction) => {
+                    const snap = await transaction.get(animalRef);
+                    if (!snap.exists()) throw new Error('Animal not found.');
+                    const animal = snap.data();
+                    if (!animal.rescueSource) throw new Error('This animal has no Rescue source record.');
+                    if (ReadyLogic.isTerminal(animal)) throw new Error('This record is already archived or no longer in care.');
+                    const indexRef = dataDoc('rescueAdmissions', indexId);
+                    const eventRef = doc(careEventCollection(animalId), `admission_${animalId}`);
+                    const [indexSnap, eventSnap] = await Promise.all([
+                        transaction.get(indexRef), transaction.get(eventRef),
+                    ]);
+                    const actor = { id: userId, name: currentMember?.name || '' };
+                    const log = {
+                        id: `log_rescue_void_${Date.now()}`,
+                        date: today(), type: 'Rescue Admission Voided',
+                        details: `Rescue admission voided and animal archived. Reason: ${reason}`,
+                        attachment: null, by: userId, byName: actor.name,
+                    };
+                    transaction.update(animalRef, {
+                        ...RescueLogic.voidFields(animal, reason, actor, serverTimestamp(), today()),
+                        ...ReadyLogic.clearReadyFields(actor, serverTimestamp()),
+                        activityLog: [log, ...(animal.activityLog || [])],
+                    });
+                    if (indexSnap.exists()) {
+                        transaction.update(indexRef, {
+                            status: 'voided', voidReason: reason,
+                            voidedBy: userId, voidedByName: actor.name,
+                            voidedAt: serverTimestamp(),
+                        });
+                    }
+                    if (eventSnap.exists() && eventSnap.data().status !== 'Voided') {
+                        transaction.update(eventRef, {
+                            status: 'Voided', voidReason: reason,
+                            voidedBy: userId, voidedAt: serverTimestamp(),
+                            correctionNote: `Rescue admission voided: ${reason}`,
+                            correctedBy: userId, correctedAt: serverTimestamp(),
+                        });
+                    }
+                    auditInTransaction(transaction, 'animal.rescue_void', 'animals', animalId,
+                        `Rescue admission voided: ${animal.name || animalId}. Reason: ${reason.slice(0, 120)}`);
+                });
+                invalidateCareCache(animalId);
+                closeAppModal();
+                showAppAlert('Rescue Admission Voided', 'Animal archived, history retained. Rescue was not changed.', { replaceForm: true });
+            } catch (error) {
+                console.error('Error voiding Rescue admission:', error);
+                showAppAlert('Void Failed', error.message || 'Void failed. Nothing was saved.');
             }
         });
 
@@ -5875,9 +6347,9 @@
                      const snap = await getDocs(dataCollection(name));
                      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
                  };
-                 const [animalsAll, stockAll, hrAll, vehiclesAll, donationsAll, costsAll,
+                 const [animalsAll, rescueAdmissionsAll, stockAll, hrAll, vehiclesAll, donationsAll, costsAll,
                         programsAll, outbreaksAll, historyAll, templatesAll, handoverAll, adjustmentsAll, settingsAll] =
-                     await Promise.all(['animals','stock','hr','vehicles','donations','costs',
+                     await Promise.all(['animals','rescueAdmissions','stock','hr','vehicles','donations','costs',
                         'programs','outbreaks','stockHistory','careTemplates','handoverNotes','stockAdjustments','settings'].map(fetchAll));
                  let membersAll = [], invitesAll = [];
                  if (!isLegacyMode()) {
@@ -5911,7 +6383,7 @@
                  }));
                  ownerDetailsAll.sort((a, b) => String(a.animalId).localeCompare(String(b.animalId)));
                  const sheets = {
-                     animals: animalsAll.map(GapFixLogic.stripOwnerPrivateFields),
+                     animals: animalsAll.map(GapFixLogic.stripOwnerPrivateFields), rescueAdmissions: rescueAdmissionsAll,
                      ownerDetails: ownerDetailsAll, carePlanItems, careEvents, records, stock: stockAll,
                      stockHistory: historyAll, donations: donationsAll, costs: costsAll,
                      programs: programsAll, vehicles: vehiclesAll, outbreaks: outbreaksAll,
